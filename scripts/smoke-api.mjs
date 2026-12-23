@@ -154,8 +154,8 @@ try {
 
   const stranger = await get('/auth/login', jsonInit({ email: 'nobody@example.com', password: 'whatever-x' }))
   const strangerBody = await stranger.json()
-  const wrongBody = await wrong.clone?.().json?.().catch(() => null)
-  ok(strangerBody.error === 'That email and password do not match an account.',
+  const wrongBody = await wrong.json()
+  ok(Boolean(strangerBody.error) && strangerBody.error === wrongBody.error,
      'an unknown email is refused in the same words as a wrong password')
 
   /* -------------------------- the front door ------------------------- *
@@ -394,7 +394,7 @@ try {
       id: `b-free-${stamp}`, reference: `FREE-${stamp}`, propertyId: priced.id,
       clientId: second.id, mode: priced.mode === 'rental' ? 'long_term' : priced.mode,
       status: 'upcoming', start: from, end: to,
-      rate: 0, deposit: 0, advanceMonths: 0, paidThrough: null, noticeDays: 0,
+      rate: 0, deposit: undefined, advanceMonths: 0, paidThrough: null, noticeDays: 0,
       guests: 2, source: 'direct', checkIn: '15:00', checkOut: '11:00',
       notes: '', createdAt: today,
     }
@@ -402,7 +402,7 @@ try {
     const stored = billed.bookings?.find((b) => b.id === free.id)
     ok(stored?.rate === priced.price,
        `an agreement with no rate takes the property's (${stored?.rate} vs ${priced.price})`)
-    ok((stored?.deposit ?? 0) > 0, `and a deposit proportional to it (${stored?.deposit})`)
+    ok((stored?.deposit ?? 0) > 0, `and, with none given, a deposit proportional to it (${stored?.deposit})`)
 
     const raised = (billed.invoices ?? []).filter((i) => i.bookingId === free.id)
     ok(raised.length >= 2, `charges are raised rather than none at all (${raised.length})`)
@@ -413,8 +413,10 @@ try {
 
     await get(`/bookings/${free.id}`, { method: 'DELETE' })
   }
-  ok(madeBooking.properties?.find((p) => p.id === property.id)?.status === 'occupied',
-     'the agreement flipped the property to occupied')
+  /* Occupied means somebody lives there. Until they check in, an agreement
+     holds the unit for them — which is what reserved says. */
+  ok(madeBooking.properties?.find((p) => p.id === property.id)?.status === 'reserved',
+     'the agreement reserves the unit until somebody arrives')
 
   /* An agreement must never half-land: a bad charge has to take the whole
      write with it, or a unit shows occupied against a tenancy that isn't. */
@@ -475,9 +477,15 @@ try {
     mode: 'long_term', status: 'upcoming',
     start: plusMonths(today, 12), end: plusMonths(today, 24),
   }
+  /* The running agreement here is an open-ended rental, so anything later
+     on this unit overlaps it. The point stands — the same unit is not a
+     second home — and it shows in what the refusal is about: the overlap,
+     never "still in". */
   const renewed = await get('/bookings', json({ booking: renewal, invoices: [] }))
-  ok(renewed.status === 200, `renewing in the same home is allowed (got ${renewed.status})`)
-  await get(`/bookings/${renewal.id}`, { method: 'DELETE' })
+  const renewedBody = await renewed.json()
+  ok(renewed.status === 409 && /already let/.test(renewedBody.error ?? '')
+     && !/still in/.test(renewedBody.error ?? ''),
+     `the same unit is refused only as an overlap, never as a second home (got ${renewed.status})`)
 
   /* ------------------------- arriving and leaving -------------------- *
    * The two moments the business turns on, and until now there was no
@@ -529,11 +537,21 @@ try {
   }
   await get('/properties', json(stayProperty))
 
+  /* Each scenario on a unit of its own. They all sit within the same week,
+     and on one unit they overlapped — which is now refused, as it should
+     always have been. */
+  const unitFor = async (label) => {
+    const unit = { ...stayProperty, id: `p-${label}-${stamp}`, code: `${label.toUpperCase()}-U-${stamp}` }
+    await get('/properties', json(unit))
+    return unit
+  }
+
   const runStay = async (label, { nights, leaveAfter, rate = 200_000 }) => {
     const from = plusDays(today, -nights)
+    const unit = await unitFor(label)
     const stayBooking = {
       id: `b-${label}-${stamp}`, reference: `${label.toUpperCase()}-${stamp}`,
-      propertyId: stayProperty.id, clientId: third.id, mode: 'short_stay',
+      propertyId: unit.id, clientId: third.id, mode: 'short_stay',
       status: 'in_progress', start: from, end: plusDays(from, nights),
       rate, deposit: 0, advanceMonths: 0, paidThrough: null, noticeDays: 0,
       guests: 2, source: 'direct', checkIn: '15:00', checkOut: '11:00',
@@ -541,7 +559,7 @@ try {
     }
     const stayCharge = {
       id: `i-${label}-${stamp}`, number: `${label.toUpperCase()}-INV-${stamp}`,
-      propertyId: stayProperty.id, clientId: third.id, bookingId: stayBooking.id,
+      propertyId: unit.id, clientId: third.id, bookingId: stayBooking.id,
       type: 'booking', issuedOn: from, dueOn: from, amount: rate * nights,
       earnsFrom: from, earnsTo: plusDays(from, nights),
       paidAmount: 0, status: 'pending', method: null, paidOn: null,
@@ -597,9 +615,10 @@ try {
      cancellation nobody is refunding. The flag is the whole decision;
      the amount is never taken from the browser. */
   const waivedFrom = plusDays(today, -7)
+  const waivedUnit = await unitFor('waived')
   const waivedBooking = {
     id: `b-waived-${stamp}`, reference: `WAIVED-${stamp}`,
-    propertyId: stayProperty.id, clientId: third.id, mode: 'short_stay',
+    propertyId: waivedUnit.id, clientId: third.id, mode: 'short_stay',
     status: 'in_progress', start: waivedFrom, end: plusDays(waivedFrom, 7),
     rate: 200_000, deposit: 0, advanceMonths: 0, paidThrough: null, noticeDays: 0,
     guests: 2, source: 'direct', checkIn: '15:00', checkOut: '11:00',
@@ -607,7 +626,7 @@ try {
   }
   const waivedCharge = {
     id: `i-waived-${stamp}`, number: `WAIVED-INV-${stamp}`,
-    propertyId: stayProperty.id, clientId: third.id, bookingId: waivedBooking.id,
+    propertyId: waivedUnit.id, clientId: third.id, bookingId: waivedBooking.id,
     type: 'booking', issuedOn: waivedFrom, dueOn: waivedFrom, amount: 1_400_000,
     earnsFrom: waivedFrom, earnsTo: plusDays(waivedFrom, 7),
     paidAmount: 0, status: 'pending', method: null, paidOn: null, memo: '7-night stay',
@@ -626,8 +645,9 @@ try {
   /* An amount proposed by the caller is ignored: the settlement is worked
      out from the ledger, or it is worth nothing. */
   const forgedFrom = plusDays(today, -7)
-  const forgedBooking = { ...waivedBooking, id: `b-forged-${stamp}`, reference: `FORGED-${stamp}`, start: forgedFrom, end: plusDays(forgedFrom, 7) }
-  const forgedCharge = { ...waivedCharge, id: `i-forged-${stamp}`, number: `FORGED-INV-${stamp}`, bookingId: forgedBooking.id, issuedOn: forgedFrom, dueOn: forgedFrom, earnsFrom: forgedFrom, earnsTo: plusDays(forgedFrom, 7) }
+  const forgedUnit = await unitFor('forged')
+  const forgedBooking = { ...waivedBooking, id: `b-forged-${stamp}`, reference: `FORGED-${stamp}`, propertyId: forgedUnit.id, start: forgedFrom, end: plusDays(forgedFrom, 7) }
+  const forgedCharge = { ...waivedCharge, id: `i-forged-${stamp}`, number: `FORGED-INV-${stamp}`, propertyId: forgedUnit.id, bookingId: forgedBooking.id, issuedOn: forgedFrom, dueOn: forgedFrom, earnsFrom: forgedFrom, earnsTo: plusDays(forgedFrom, 7) }
   await get('/bookings', json({ booking: forgedBooking, invoices: [forgedCharge] }))
   await get(`/bookings/${forgedBooking.id}/check-in`, json({ on: forgedFrom }))
   const forged = await get(`/bookings/${forgedBooking.id}/check-out`, json({
@@ -662,6 +682,17 @@ try {
   const stillThere = await get('/portfolio').then((r) => r.json())
   ok(!!stillThere.clients.find((c) => c.id === client.id), 'the refused client is still there')
 
+  /* The same rule for a property. It used to delete every charge on the
+     unit first, paid ones included, so removing a property erased money
+     that had actually moved. */
+  const chargesBefore = stillThere.invoices.filter((i) => i.propertyId === property.id).length
+  const propRefused = await get(`/properties/${property.id}`, { method: 'DELETE' })
+  ok(propRefused.status === 409, `a property with history refuses deletion as 409 (got ${propRefused.status})`)
+  const propKept = await get('/portfolio').then((r) => r.json())
+  ok(propKept.invoices.filter((i) => i.propertyId === property.id).length === chargesBefore
+     && chargesBefore > 0,
+     `and its charges are untouched (${chargesBefore})`)
+
   /* An end date on or before the start is not a period; the schema refuses
      one, so the API has to refuse it first with a reason worth reading. */
   const badRange = await get(`/bookings/${booking.id}`, put({ ...booking, status: 'completed', end: booking.start }))
@@ -674,18 +705,51 @@ try {
   ok(ended.properties?.find((p) => p.id === property.id)?.status === 'available',
      'closing an agreement freed the unit')
 
-  const orphaned = await get(`/bookings/${booking.id}`, { method: 'DELETE' }).then((r) => r.json())
-  ok(!orphaned.bookings?.find((b) => b.id === booking.id), 'agreement deleted')
-  // The charge was never paid, so it went with the agreement that raised it.
-  ok(!orphaned.invoices?.find((i) => i.id === charge.id),
-     'its unpaid charge went with it, leaving no phantom arrears')
+  /* Somebody stayed in this one — checked in, checked out, credited — so
+     it is history. Deleting used to destroy its unpaid charges and its
+     pending credit note and orphan the rest; it is refused now, and ended
+     instead. Status is checked first: these assertions used to read a
+     refusal's body as if it were a portfolio, find nothing in it, and
+     pass. */
+  const keptStay = await get(`/bookings/${booking.id}`, { method: 'DELETE' })
+  ok(keptStay.status === 409, `an agreement somebody stayed in refuses deletion as 409 (got ${keptStay.status})`)
+  const afterKeep = await get('/portfolio').then((r) => r.json())
+  ok(!!afterKeep.bookings.find((b) => b.id === booking.id), 'and it is still on file')
+  ok(afterKeep.invoices.some((i) => i.bookingId === booking.id && i.type === 'credit_note'),
+     'with its credit note still owed')
 
-  /* Now that nothing references them, the client can go. */
-  const gone = await get(`/clients/${client.id}`, { method: 'DELETE' })
+  /* A mistake — nobody arrived, nothing paid — is what deleting is for,
+     and its charges go with it rather than leaving arrears nobody owes. */
+  const mistake = {
+    ...booking, id: `b-mistake-${stamp}`, reference: `MISTAKE-${stamp}`,
+    status: 'upcoming', start: plusMonths(today, 6), end: plusMonths(today, 18),
+    arrivedOn: null, departedOn: null,
+  }
+  const madeMistake = await get('/bookings', json({ booking: mistake, invoices: [] }))
+  ok(madeMistake.status === 200, `a mistaken agreement can be recorded (got ${madeMistake.status})`)
+  const mistakeCharges = (await madeMistake.json()).invoices
+    .filter((i) => i.bookingId === mistake.id).map((i) => i.id)
+  const unmade = await get(`/bookings/${mistake.id}`, { method: 'DELETE' })
+  ok(unmade.status === 200, `and deleted (got ${unmade.status})`)
+  const afterUnmade = await unmade.json()
+  ok(!afterUnmade.bookings.find((b) => b.id === mistake.id), 'leaving no agreement behind')
+  ok(mistakeCharges.length > 0
+     && mistakeCharges.every((id) => !afterUnmade.invoices.find((i) => i.id === id)),
+     `and none of the ${mistakeCharges.length} charges it raised`)
+
+  /* A client and a property with no history at all can go. The ones above
+     are now history, so these are fresh. */
+  const cleanClient = {
+    ...client, id: `c-clean-${stamp}`, name: 'Clean Record', email: `clean-${stamp}@example.com`,
+  }
+  await get('/clients', json(cleanClient))
+  const gone = await get(`/clients/${cleanClient.id}`, { method: 'DELETE' })
   ok(gone.status === 200, `a client with no history deletes (got ${gone.status})`)
 
-  const propGone = await get(`/properties/${property.id}`, { method: 'DELETE' })
-  ok(propGone.status === 200, `property deleted (got ${propGone.status})`)
+  const cleanProperty = { ...property, id: `p-clean-${stamp}`, code: `CLEAN-${stamp}` }
+  await get('/properties', json(cleanProperty))
+  const propGone = await get(`/properties/${cleanProperty.id}`, { method: 'DELETE' })
+  ok(propGone.status === 200, `a property with no history deletes (got ${propGone.status})`)
 
   /* -------------------------------- team ----------------------------- */
   const member = {
@@ -845,6 +909,12 @@ try {
     ok(after.seats.tenants === before.seats.tenants + 1,
        `though it is counted as a portal login (${after.seats.tenants})`)
 
+    /* Something internal to withhold, written before the measurement so
+       the check below cannot pass by there being nothing there. */
+    await get(`/clients/${tenantOf.id}/notes`, json({
+      text: 'Internal: lease under review, do not discuss with the tenant.',
+    }))
+
     /* What the owner can see of this tenant, to measure the portal against. */
     const ownerView = await get('/portfolio').then((r) => r.json())
     const theirBookings = ownerView.bookings.filter((b) => b.clientId === tenantOf.id).length
@@ -871,6 +941,23 @@ try {
     ok(portalView.team.length === 0 && portalView.maintenance.length === 0,
        `and neither the staff list nor the repair board (${portalView.team.length} staff, ${portalView.maintenance.length} jobs)`)
 
+    /* The right rows is not the same as the right columns. `notes` and the
+       'note' thread are what staff write *about* somebody, and Settings
+       calls them internal — so the portal must not carry them even on the
+       tenant's own row. Measured against the owner's copy of that row, so
+       this fails if the fixture ever stops having anything to withhold. */
+    const ownerRow = ownerView.clients.find((c) => c.id === tenantOf.id)
+    const portalRow = portalView.clients.find((c) => c.id === tenantOf.id)
+    const ownerNotes = ownerRow.communications.filter((m) => m.channel === 'note').length
+    ok(ownerNotes > 0,
+       `the owner's copy has an internal thread to withhold (${ownerNotes} entries)`)
+    ok(portalRow && portalRow.name === ownerRow.name,
+       'the tenant still receives their own record')
+    ok(portalRow.notes === '',
+       `and not the private notes on it (${JSON.stringify(portalRow.notes)})`)
+    ok(portalRow.communications.every((m) => m.channel !== 'note'),
+       `nor the internal thread (${portalRow.communications.filter((m) => m.channel === 'note').length} of ${ownerNotes} leaked)`)
+
     const peek = await get('/workspace')
     ok(peek.status === 403, `a tenant cannot open Team & access (got ${peek.status})`)
     const meddle = await get('/team', jsonInit({
@@ -893,6 +980,40 @@ try {
     ok(stillIn === 403 || stillIn === 401,
        `after which that login reaches nothing (got ${stillIn})`)
     cookie = ownerHere
+
+    /* Closing access used to leave the account behind, so the credentials
+       went on authenticating and opening access again collided with the
+       leftover profile. Both halves are checked: it is refused, and it can
+       be granted again. */
+    ok(afterClosing.status === 401,
+       `the closed credentials no longer authenticate at all (got ${afterClosing.status})`)
+    const reopened = await get(`/clients/${tenantOf.id}/portal`, json({ password: TENANT_PASSWORD }))
+    ok(reopened.status === 200, `and access can be opened again (got ${reopened.status})`)
+
+    /* A login granted from a record cannot outlive it. Deleting the client
+       has to take the membership with it — otherwise the login kept
+       working and read whatever record next took the id. */
+    const sacrificial = `c-portal-life-${stamp}`
+    await get('/clients', json({
+      id: sacrificial, name: 'Portal Lifetime', kind: 'tenant',
+      email: `portal.life.${stamp}@example.com`, phone: '', nationality: 'Ugandan',
+      since: today, status: 'active', propertyIds: [], idDocuments: [], notes: '',
+      emergencyContact: '', communications: [], lifetimeValue: 0, rating: 0,
+    }))
+    await get(`/clients/${sacrificial}/portal`, json({ password: TENANT_PASSWORD }))
+    const removed = await get(`/clients/${sacrificial}`, { method: 'DELETE' })
+    ok(removed.status === 200, `a client with no history can be deleted (got ${removed.status})`)
+    const listed = await get('/clients/portal').then((r) => r.json())
+    ok(!listed.portal.some((row) => row.clientId === sacrificial),
+       'and its portal login goes with it')
+    const ownerAgain = cookie
+    cookie = ''
+    const orphaned = await get('/auth/login', jsonInit({
+      email: `portal.life.${stamp}@example.com`, password: TENANT_PASSWORD,
+    }))
+    ok(orphaned.status === 401,
+       `so those credentials cannot sign in afterwards (got ${orphaned.status})`)
+    cookie = ownerAgain
   }
 
   /* Accepting the invitation, in what is effectively another browser:
@@ -922,6 +1043,24 @@ try {
      'the accepted invitation is no longer outstanding')
   ok(afterJoining.seats.used === invited.seats.used + filler.length,
      `and the seat it held is now the seat they hold (${afterJoining.seats.used})`)
+
+  /* A link is handed to whoever sent the invitation, since there is no
+     mail server — so holding one proves nothing about owning the address.
+     Invite somebody who already has an account in another workspace, and
+     try to accept as the inviter would: with no password, then the wrong
+     one. Both used to sign the holder in as that person. */
+  await get(`/workspace/invitations/${filler.pop()}`, { method: 'DELETE' })
+  const existingInvite = await get('/workspace/invitations', json({ email: newcomerEmail, role: 'staff' }))
+  ok(existingInvite.status === 200, `an existing account can be invited (got ${existingInvite.status})`)
+  const existingToken = (await existingInvite.json()).link.split('/join/')[1]
+  cookie = ''
+  const noProof = await get(`/auth/invitation/${existingToken}`, json({}))
+  ok(noProof.status === 401, `holding the link is not enough to join as them (got ${noProof.status})`)
+  const wrongProof = await get(`/auth/invitation/${existingToken}`, json({ password: 'not-their-password-at-all' }))
+  ok(wrongProof.status === 401, `nor is guessing their password (got ${wrongProof.status})`)
+  const realProof = await get(`/auth/invitation/${existingToken}`, json({ password: 'a-sufficiently-long-passphrase' }))
+  ok(realProof.status === 200, `their own password accepts it (got ${realProof.status})`)
+  cookie = ownerSession
 
   for (const id of filler) await get(`/workspace/invitations/${id}`, { method: 'DELETE' })
 
@@ -1043,6 +1182,72 @@ try {
     priority: 'medium', vendor: 'x', dueOn: today,
   }))
   ok(jobAttempt.status === 200, `but staff can raise a maintenance job (got ${jobAttempt.status})`)
+
+  /* --------------------------- rent recurs ---------------------------- *
+   * An agreement used to raise its opening charge and nothing after it, so
+   * a year-long lease billed one month. A lease begun three months ago has
+   * to arrive at the portfolio with the months since raised — once, however
+   * many times the portfolio is read.
+   * ------------------------------------------------------------------- */
+  cookie = ownerCookie
+  const rentHome = { ...property, id: `p-rent-${stamp}`, code: `RENT-${stamp}`, name: 'Recurring Rent House' }
+  await get('/properties', json(rentHome))
+  const rentTenant = {
+    ...client, id: `c-rent-${stamp}`, name: 'Recurring Tenant', email: `rent-${stamp}@example.com`,
+    propertyIds: [rentHome.id],
+  }
+  await get('/clients', json(rentTenant))
+  const leaseStart = plusMonths(today, -3)
+  const lease = {
+    ...booking, id: `b-rent-${stamp}`, reference: `RENT-AGR-${stamp}`, propertyId: rentHome.id,
+    clientId: rentTenant.id, mode: 'long_term', status: 'in_progress', start: leaseStart,
+    end: plusMonths(leaseStart, 12), arrivedOn: leaseStart, departedOn: null, rate: 900_000, deposit: 0,
+  }
+  const leased = await get('/bookings', json({ booking: lease, invoices: [] }))
+  ok(leased.status === 200, `a lease begun three months ago can be recorded (got ${leased.status})`)
+  await Promise.all([get('/portfolio'), get('/portfolio'), get('/portfolio')])
+  const rentNow = (await get('/portfolio').then((r) => r.json())).invoices
+    .filter((i) => i.bookingId === lease.id && i.type === 'rent')
+  const periods = new Set(rentNow.map((i) => i.earnsFrom))
+  ok(rentNow.length >= 4, `and arrives with the months since raised (${rentNow.length} rent charges)`)
+  ok(periods.size === rentNow.length, 'each period once, however many times it was read at once')
+
+  /* ------------------- a manager can do a manager's job --------------- *
+   * The role is granted edit:properties and edit:clients by default, and
+   * could do neither: the policies demanded a row be visible before it
+   * could be written, and a new row cannot be. Both inserts failed as a
+   * 500. Asserted from the manager's side, with nothing granted beyond
+   * the defaults.
+   * ------------------------------------------------------------------- */
+  cookie = ownerCookie
+  const manager = {
+    id: `tm-mgr-${stamp}`, name: 'Smoke Manager Two', role: 'manager', title: 'Property Manager',
+    email: `smoke-mgr-${stamp}@example.com`, phone: '', since: today, propertyIds: [],
+  }
+  await get('/team', json({ ...manager, password: 'manager-smoke-password' }))
+  cookie = ''
+  const mgrSignedIn = await get('/auth/login', jsonInit({
+    email: manager.email, password: 'manager-smoke-password',
+  }))
+  ok(mgrSignedIn.status === 200, `a manager signs in (got ${mgrSignedIn.status})`)
+  const mgrProperty = { ...property, id: `p-mgr-${stamp}`, code: `MGR-${stamp}`, name: 'Manager Made' }
+  const mgrMadeProperty = await get('/properties', json(mgrProperty))
+  ok(mgrMadeProperty.status === 200, `a manager can add a property (got ${mgrMadeProperty.status})`)
+  ok((await mgrMadeProperty.json()).properties.some((p) => p.id === mgrProperty.id),
+     'and sees it afterwards')
+  const mgrClient = {
+    ...client, id: `c-mgr-${stamp}`, name: 'Manager Client', email: `mgr-client-${stamp}@example.com`,
+    propertyIds: [mgrProperty.id],
+  }
+  const mgrMadeClient = await get('/clients', json(mgrClient))
+  ok(mgrMadeClient.status === 200, `a manager can add a client to their property (got ${mgrMadeClient.status})`)
+  ok((await mgrMadeClient.json()).clients.some((c) => c.id === mgrClient.id),
+     'and sees them afterwards')
+  const mgrLoose = await get('/clients', json({
+    ...client, id: `c-loose-${stamp}`, email: `loose-${stamp}@example.com`, propertyIds: [],
+  }))
+  ok(mgrLoose.status === 400,
+     `one linked to nothing is refused rather than saved out of sight (got ${mgrLoose.status})`)
 
   cookie = ownerCookie
   const loggedOut = await get('/auth/logout', { method: 'POST' })

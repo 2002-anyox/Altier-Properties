@@ -8,7 +8,10 @@
  * ------------------------------------------------------------------ */
 
 import { and, asc, eq, ne } from 'drizzle-orm'
-import { DEFAULT_REMINDERS } from '../../src/lib/defaults.js'
+import { DEFAULT_REMINDERS, DEFAULT_TIMEZONE } from '../../src/lib/defaults.js'
+import { dayIn } from '../../src/lib/dates.js'
+import { chargeSign, invoiceStatusOn, propertyStatusOn } from '../../src/lib/derive.js'
+import { paidThroughOf } from '../../src/lib/create.js'
 import { permissionMatrix } from '../workspace.js'
 import type { Db } from './client.js'
 import * as t from './schema.js'
@@ -43,7 +46,12 @@ function groupBy<T, K extends keyof T>(rows: T[], key: K) {
  * filter here is not the protection; it is what makes the query say out
  * loud what it is for.
  */
-export async function readPortfolio(db: Db, organizationId: string): Promise<Portfolio> {
+export async function readPortfolio(
+  db: Db,
+  organizationId: string,
+  /** The workspace's calendar day, which decides what is overdue. */
+  today: string = dayIn(DEFAULT_TIMEZONE),
+): Promise<Portfolio> {
   const [
     teamRows, propertyRows, amenityRows, noteRows, propertyDocRows, spellRows,
     clientRows, clientPropertyRows, clientDocRows, commRows,
@@ -109,8 +117,18 @@ export async function readPortfolio(db: Db, organizationId: string): Promise<Por
     sizeKb: d.sizeKb, uploadedAt: d.uploadedAt, uploadedBy: d.uploadedBy,
   })
 
+  const agreementsOn = groupBy(bookingRows, 'propertyId')
+  const standing = new Map(propertyRows.map((p) => [p.id, propertyStatusOn(
+    p.status, p.availableFrom,
+    (agreementsOn.get(p.id) ?? []).map((b) => ({
+      status: b.status, arrivedOn: b.arrivedOn, departedOn: b.departedOn, end: b.endsOn,
+    })),
+    today,
+  )]))
+
   const properties: Property[] = propertyRows.map((p) => ({
-    id: p.id, code: p.code, name: p.name, type: p.type, mode: p.mode, status: p.status,
+    id: p.id, code: p.code, name: p.name, type: p.type, mode: p.mode,
+    status: standing.get(p.id)!.status,
     address: {
       line1: p.addressLine1, district: p.district, city: p.city,
       country: p.country, x: p.mapX, y: p.mapY,
@@ -119,7 +137,7 @@ export async function readPortfolio(db: Db, organizationId: string): Promise<Por
     bedrooms: p.bedrooms, bathrooms: p.bathrooms, sizeSqm: p.sizeSqm,
     amenities: (amenities.get(p.id) ?? []).map((a) => a.amenity),
     price: p.price, currency: 'UGX', managerId: p.managerId, rating: p.rating,
-    availableFrom: p.availableFrom, acquiredOn: p.acquiredOn,
+    availableFrom: standing.get(p.id)!.availableFrom, acquiredOn: p.acquiredOn,
     yieldPct: p.yieldPct, notes: p.notes, photoSeed: p.photoSeed,
     documents: (propertyDocs.get(p.id) ?? []).map(asDocument),
     occupancyHistory: (spells.get(p.id) ?? []).map((h) => ({
@@ -128,6 +146,12 @@ export async function readPortfolio(db: Db, organizationId: string): Promise<Por
     })),
     maintenanceNotes: (notes.get(p.id) ?? []).map((n) => n.note),
   }))
+
+  const collectedFrom = new Map<string, number>()
+  for (const i of invoiceRows) {
+    if (i.type === 'deposit') continue
+    collectedFrom.set(i.clientId, (collectedFrom.get(i.clientId) ?? 0) + chargeSign(i.type) * i.paidAmount)
+  }
 
   const clients: Client[] = clientRows.map((c) => ({
     id: c.id, name: c.name, kind: c.kind, email: c.email, phone: c.phone,
@@ -141,15 +165,28 @@ export async function readPortfolio(db: Db, organizationId: string): Promise<Por
         id: m.id, channel: m.channel, direction: m.direction,
         subject: m.subject, preview: m.preview, at: m.at, author: m.author,
       }))
-      .sort((a, b) => (a.at < b.at ? 1 : -1)),
-    lifetimeValue: c.lifetimeValue, rating: c.rating,
+      /* Ties broken on id, which encodes the time it was written. The
+         comparator never returned 0, so several notes from one day came
+         back in whatever order the sort happened to leave them. */
+      .sort((a, b) => (a.at !== b.at ? (a.at < b.at ? 1 : -1) : (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))),
+    /* What this client has actually paid, net of anything returned and
+       not counting deposits, which are theirs — read off the charges this
+       viewer can see. The column it replaces was written once, from the
+       request, and never again: forgeable on the way in, frozen after,
+       and summed across units a scoped manager could not otherwise see. */
+    lifetimeValue: collectedFrom.get(c.id) ?? 0,
+    rating: c.rating,
   }))
 
   const bookings: Booking[] = bookingRows.map((b) => ({
     id: b.id, reference: b.reference, propertyId: b.propertyId, clientId: b.clientId,
     mode: b.mode, status: b.status, start: b.startsOn, end: b.endsOn,
     rate: b.rate, deposit: b.deposit, advanceMonths: b.advanceMonths,
-    paidThrough: b.paidThrough, noticeDays: b.noticeDays, guests: b.guests,
+    /* Derived from the charges: the end of the unbroken run of
+         periods paid in full. The column was set to null when an
+         agreement was made and never written again, so every "rent
+         lapsed" alert that reads it stayed silent. */
+      paidThrough: paidThroughOf(invoiceRows as unknown as Invoice[], b.id), noticeDays: b.noticeDays, guests: b.guests,
     source: b.source, checkIn: hhmm(b.checkIn), checkOut: hhmm(b.checkOut),
     arrivedOn: b.arrivedOn, departedOn: b.departedOn,
     notes: b.notes, createdAt: b.createdAt,
@@ -160,7 +197,11 @@ export async function readPortfolio(db: Db, organizationId: string): Promise<Por
       id: i.id, number: i.number, propertyId: i.propertyId, clientId: i.clientId,
       bookingId: i.bookingId, type: i.type, issuedOn: i.issuedOn, dueOn: i.dueOn,
       amount: i.amount, earnsFrom: i.earnsFrom, earnsTo: i.earnsTo,
-      paidAmount: i.paidAmount, status: i.status, method: i.method,
+      paidAmount: i.paidAmount,
+      /* Read off the calendar rather than the column — the column is
+         whatever was true when the charge was last written, and nothing
+         ever wrote 'overdue' as days went by. */
+      status: invoiceStatusOn(i, today), method: i.method,
       paidOn: i.paidOn, memo: i.memo,
     }))
     // The ledger reads newest-due first, as the generator produced it.

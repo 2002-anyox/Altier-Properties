@@ -1183,4 +1183,435 @@ CREATE UNIQUE INDEX IF NOT EXISTS "maintenance_requests_reference_per_org"
   END IF;
 END $mig_12$;
 
+-- ---------------------------------------------------------------
+-- migration: 0013_portal_lifecycle
+-- ---------------------------------------------------------------
+DO $mig_13$
+BEGIN
+  IF EXISTS (SELECT 1 FROM "drizzle"."__drizzle_migrations" WHERE hash = 'f4c346629b152ab4d3623077b21a83efb4e825e0c6b0abbf6c5727c36ffd4705') THEN
+    RAISE NOTICE 'already applied: 0013_portal_lifecycle';
+  ELSE
+    EXECUTE $mig_13_sql$
+/* ------------------------------------------------------------------ *
+ * A portal login cannot outlive the record it was granted from.
+ *
+ * organization_members.client_id named a client with nothing holding it
+ * there, and deleting the client left the membership behind. The login
+ * went on working, and because the tenant policy matches on that id —
+ * and ids are supplied by the caller — it read whatever record next took
+ * the id. With the client gone there was also no screen left to close
+ * the login from.
+ *
+ * The orphans are withdrawn first, then the key makes the shape
+ * impossible. Their profiles are left alone: an account may be somebody's
+ * way into another workspace, and this is not the place to judge that.
+ * ------------------------------------------------------------------ */
+
+DELETE FROM organization_members om
+WHERE om.client_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM clients c WHERE c.id = om.client_id);
+
+ALTER TABLE organization_members
+  ADD CONSTRAINT organization_members_client_id_clients_id_fk
+  FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE;
+
+/* ------------------------------------------------------------------ *
+ * Granting portal access has to know whether an account already exists.
+ *
+ * The check ran as the caller, so it only ever saw profiles in the
+ * caller's own workspace. For an address belonging to anybody else it
+ * found nothing, went ahead, and altier_create_profile raised on its own
+ * duplicate check — a 500 carrying the statement and the password hash,
+ * where the code meant to return a refusal.
+ *
+ * Reading unscoped is the point here, so the check is defined the same
+ * way the insert already is. It answers only yes or no: no name, no
+ * workspace, nothing about whose account it is.
+ * ------------------------------------------------------------------ */
+
+CREATE OR REPLACE FUNCTION altier_profile_exists(p_email text)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+AS $$
+  SELECT EXISTS (SELECT 1 FROM profiles WHERE lower(email) = lower(p_email))
+$$;
+    $mig_13_sql$;
+    INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at)
+    VALUES ('f4c346629b152ab4d3623077b21a83efb4e825e0c6b0abbf6c5727c36ffd4705', 1787987300000);
+    RAISE NOTICE 'applied: 0013_portal_lifecycle';
+  END IF;
+END $mig_13$;
+
+-- ---------------------------------------------------------------
+-- migration: 0014_managers_can_create
+-- ---------------------------------------------------------------
+DO $mig_14$
+BEGIN
+  IF EXISTS (SELECT 1 FROM "drizzle"."__drizzle_migrations" WHERE hash = '4ad85a020f0fc082d69a8a8a6d113d88d5c0a9a31946a5540f8dd6acceb31102') THEN
+    RAISE NOTICE 'already applied: 0014_managers_can_create';
+  ELSE
+    EXECUTE $mig_14_sql$
+/* ------------------------------------------------------------------ *
+ * A manager can create the things a manager is for.
+ *
+ * Every policy here was FOR ALL, so the rule for writing a row was the
+ * rule for reading it — and for a manager the read rules can only be met
+ * by a row that already exists:
+ *
+ *   properties  visible through a member_properties row, which can only
+ *               be written for a property the manager can already see;
+ *   clients     visible through a booking on one of their properties,
+ *               which can only be made for a client they can already see.
+ *
+ * So the manager role, granted edit:properties and edit:clients by
+ * default, could create neither, and the refusal surfaced as a 500.
+ *
+ * Reads keep their rules. Writes are split out so that creating a row
+ * needs only the workspace, and what a manager may *see* afterwards is
+ * settled by the link they create with it.
+ * ------------------------------------------------------------------ */
+
+/* Ownership checks that must not depend on what the caller can already
+   see — the whole problem was policies that could only be satisfied by
+   rows the caller could not yet read. */
+CREATE OR REPLACE FUNCTION altier_property_in_org(pid text)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $$
+  SELECT EXISTS (SELECT 1 FROM properties WHERE id = pid AND organization_id = altier_org())
+$$;
+
+CREATE OR REPLACE FUNCTION altier_client_in_org(cid text)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $$
+  SELECT EXISTS (SELECT 1 FROM clients WHERE id = cid AND organization_id = altier_org())
+$$;
+
+/* Whether a client is linked to a property the caller looks after. Read
+   unscoped, because client_properties' own policy refers to clients and
+   a policy on clients that read it directly would recurse. */
+CREATE OR REPLACE FUNCTION altier_client_linked_to_visible(cid text)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM client_properties cp
+    WHERE cp.client_id = cid AND altier_may_see_property(cp.property_id)
+  )
+$$;
+
+/* The one way a manager comes to see a property nobody assigned them:
+   by having just created it. Narrow on purpose — only a property in this
+   workspace that nobody is assigned to and nobody has ever been booked
+   into, so it cannot be used to reach an existing unit. Does nothing for
+   an owner or accountant, who see everything already. */
+CREATE OR REPLACE FUNCTION altier_claim_property(pid text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS $$
+BEGIN
+  IF altier_role() NOT IN ('manager', 'staff') THEN
+    RETURN;
+  END IF;
+  IF NOT altier_property_in_org(pid) THEN
+    RAISE EXCEPTION 'no such property here' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF EXISTS (SELECT 1 FROM member_properties WHERE property_id = pid)
+     OR EXISTS (SELECT 1 FROM bookings WHERE property_id = pid) THEN
+    RAISE EXCEPTION 'that property is already in use' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  INSERT INTO member_properties (member_id, property_id)
+  VALUES (altier_member(), pid)
+  ON CONFLICT DO NOTHING;
+END $$;
+
+/* ------------------------------ properties ------------------------- */
+
+DROP POLICY IF EXISTS properties_isolation ON properties;
+
+CREATE POLICY properties_read ON properties FOR SELECT
+  USING (altier_is_super_admin()
+    OR (organization_id = altier_org() AND altier_may_see_property(id)));
+
+CREATE POLICY properties_create ON properties FOR INSERT
+  WITH CHECK (altier_is_super_admin()
+    OR (organization_id = altier_org() AND NOT altier_is_tenant()));
+
+CREATE POLICY properties_change ON properties FOR UPDATE
+  USING (altier_is_super_admin()
+    OR (organization_id = altier_org() AND altier_may_see_property(id)))
+  WITH CHECK (altier_is_super_admin()
+    OR (organization_id = altier_org() AND altier_may_see_property(id)));
+
+CREATE POLICY properties_remove ON properties FOR DELETE
+  USING (altier_is_super_admin()
+    OR (organization_id = altier_org() AND altier_may_see_property(id)));
+
+/* -------------------------------- clients -------------------------- */
+
+DROP POLICY IF EXISTS clients_isolation ON clients;
+
+CREATE POLICY clients_read ON clients FOR SELECT
+  USING (altier_is_super_admin() OR (organization_id = altier_org() AND
+    CASE
+      WHEN altier_role() IN ('owner', 'accountant') THEN true
+      WHEN altier_role() = 'tenant' THEN id = altier_tenant_client()
+      ELSE EXISTS (
+          SELECT 1 FROM bookings b
+          WHERE b.client_id = clients.id AND altier_may_see_property(b.property_id))
+        OR altier_client_linked_to_visible(clients.id)
+    END));
+
+CREATE POLICY clients_create ON clients FOR INSERT
+  WITH CHECK (altier_is_super_admin()
+    OR (organization_id = altier_org() AND NOT altier_is_tenant()));
+
+CREATE POLICY clients_change ON clients FOR UPDATE
+  USING (altier_is_super_admin() OR (organization_id = altier_org() AND
+    CASE
+      WHEN altier_role() IN ('owner', 'accountant') THEN true
+      WHEN altier_role() = 'tenant' THEN false
+      ELSE EXISTS (
+          SELECT 1 FROM bookings b
+          WHERE b.client_id = clients.id AND altier_may_see_property(b.property_id))
+        OR altier_client_linked_to_visible(clients.id)
+    END))
+  WITH CHECK (altier_is_super_admin()
+    OR (organization_id = altier_org() AND NOT altier_is_tenant()));
+
+CREATE POLICY clients_remove ON clients FOR DELETE
+  USING (altier_is_super_admin() OR (organization_id = altier_org() AND
+    CASE
+      WHEN altier_role() IN ('owner', 'accountant') THEN true
+      WHEN altier_role() = 'tenant' THEN false
+      ELSE EXISTS (
+          SELECT 1 FROM bookings b
+          WHERE b.client_id = clients.id AND altier_may_see_property(b.property_id))
+        OR altier_client_linked_to_visible(clients.id)
+    END));
+
+/* --------------------------- client_properties ---------------------- *
+ * A link between a client and a unit is about the unit as much as the
+ * client, so every one of these now has to name a property the caller
+ * looks after. Before, only the client had to be visible: a manager with
+ * one unit could read a client's links to three others, and — since an
+ * edit replaces the whole set — sever them.
+ * ------------------------------------------------------------------- */
+
+DROP POLICY IF EXISTS client_properties_isolation ON client_properties;
+
+CREATE POLICY client_properties_read ON client_properties FOR SELECT
+  USING (altier_is_super_admin() OR (organization_id = altier_org()
+    AND EXISTS (SELECT 1 FROM clients c WHERE c.id = client_properties.client_id)
+    AND (altier_is_tenant() OR altier_may_see_property(property_id))));
+
+CREATE POLICY client_properties_create ON client_properties FOR INSERT
+  WITH CHECK (altier_is_super_admin() OR (organization_id = altier_org()
+    AND NOT altier_is_tenant()
+    AND altier_client_in_org(client_id)
+    AND altier_may_see_property(property_id)));
+
+CREATE POLICY client_properties_remove ON client_properties FOR DELETE
+  USING (altier_is_super_admin() OR (organization_id = altier_org()
+    AND NOT altier_is_tenant()
+    AND altier_client_in_org(client_id)
+    AND altier_may_see_property(property_id)));
+    $mig_14_sql$;
+    INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at)
+    VALUES ('4ad85a020f0fc082d69a8a8a6d113d88d5c0a9a31946a5540f8dd6acceb31102', 1788073700000);
+    RAISE NOTICE 'applied: 0014_managers_can_create';
+  END IF;
+END $mig_14$;
+
+-- ---------------------------------------------------------------
+-- migration: 0015_super_admin_flag
+-- ---------------------------------------------------------------
+DO $mig_15$
+BEGIN
+  IF EXISTS (SELECT 1 FROM "drizzle"."__drizzle_migrations" WHERE hash = '83983e48d8424fe982f44a4884ae6e91762a44c1a3502a700e11bd47e4330e28') THEN
+    RAISE NOTICE 'already applied: 0015_super_admin_flag';
+  ELSE
+    EXECUTE $mig_15_sql$
+/* ------------------------------------------------------------------ *
+ * Nobody grants themselves the support desk.
+ *
+ * profiles.is_super_admin opens every workspace: each row policy begins
+ * `altier_is_super_admin() OR …`. It is meant to be set by hand, in the
+ * database, by Altier. But the role every request runs as could write it
+ * — 0004 granted UPDATE on whole tables — and the profiles policy lets a
+ * request update its own row, and a colleague's. No route writes the flag
+ * today; that is the only thing that was keeping it shut, and a row
+ * policy is supposed to be the second lock, not a hope.
+ *
+ * So the column comes out of altier_app's reach entirely, on insert and
+ * on update. Every other column stays writable exactly as before. The
+ * flag can still be set by a superuser connection, which is the "by
+ * hand" the support desk was always described as needing.
+ * ------------------------------------------------------------------ */
+
+REVOKE INSERT, UPDATE ON profiles FROM altier_app;
+
+GRANT INSERT (id, name, email, phone, password_hash, password_set_at,
+              failed_attempts, locked_until, created_at)
+  ON profiles TO altier_app;
+
+GRANT UPDATE (name, email, phone, password_hash, password_set_at,
+              failed_attempts, locked_until)
+  ON profiles TO altier_app;
+    $mig_15_sql$;
+    INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at)
+    VALUES ('83983e48d8424fe982f44a4884ae6e91762a44c1a3502a700e11bd47e4330e28', 1788160100000);
+    RAISE NOTICE 'applied: 0015_super_admin_flag';
+  END IF;
+END $mig_15$;
+
+-- ---------------------------------------------------------------
+-- migration: 0016_owner_ceiling
+-- ---------------------------------------------------------------
+DO $mig_16$
+BEGIN
+  IF EXISTS (SELECT 1 FROM "drizzle"."__drizzle_migrations" WHERE hash = '6c880c8006b8d1872213db38cb788e9beff7439e42d001bc4e4c8e1efcf7442c') THEN
+    RAISE NOTICE 'already applied: 0016_owner_ceiling';
+  ELSE
+    EXECUTE $mig_16_sql$
+/* ------------------------------------------------------------------ *
+ * Ownership stays with owners, whatever the permission matrix says.
+ *
+ * "Manage team" may be ticked for a manager, and the row policies on
+ * organization_members only ask whether a row is in the workspace — so a
+ * manager holding it could write role = 'owner' on anybody, themselves
+ * included, and nothing below the routes objected. The routes now refuse;
+ * this makes the database refuse the same things, so a route that forgets
+ * to ask cannot hand the workspace over.
+ *
+ * Work that runs with no membership in this workspace — signing up,
+ * accepting an invitation, the support desk — has no role here and is
+ * left to the routes that own those paths.
+ * ------------------------------------------------------------------ */
+
+CREATE OR REPLACE FUNCTION altier_guard_ownership()
+RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  caller text := altier_role();
+BEGIN
+  IF caller IS NULL OR caller = 'owner' THEN
+    RETURN COALESCE(NEW, OLD);
+  END IF;
+  IF TG_OP IN ('UPDATE', 'DELETE') AND OLD.role = 'owner' THEN
+    RAISE EXCEPTION 'only an owner can change an owner' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF TG_OP IN ('INSERT', 'UPDATE') AND NEW.role = 'owner' THEN
+    RAISE EXCEPTION 'only an owner can make an owner' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF TG_OP = 'UPDATE' AND OLD.id = altier_member() AND NEW.role IS DISTINCT FROM OLD.role THEN
+    RAISE EXCEPTION 'only an owner can change their own role' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN COALESCE(NEW, OLD);
+END $$;
+
+CREATE TRIGGER organization_members_owner_ceiling
+  BEFORE INSERT OR UPDATE OR DELETE ON organization_members
+  FOR EACH ROW EXECUTE FUNCTION altier_guard_ownership();
+
+/* An invitation to be an owner is a way of making one. */
+CREATE OR REPLACE FUNCTION altier_guard_owner_invitation()
+RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  caller text := altier_role();
+BEGIN
+  IF caller IS NOT NULL AND caller <> 'owner' AND NEW.role = 'owner' THEN
+    RAISE EXCEPTION 'only an owner can invite an owner' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE TRIGGER invitations_owner_ceiling
+  BEFORE INSERT OR UPDATE ON invitations
+  FOR EACH ROW EXECUTE FUNCTION altier_guard_owner_invitation();
+
+/* The matrix decides what every role reaches, so only an owner writes it. */
+CREATE OR REPLACE FUNCTION altier_guard_permission_matrix()
+RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  caller text := altier_role();
+BEGIN
+  IF caller IS NOT NULL AND caller <> 'owner' THEN
+    RAISE EXCEPTION 'only an owner can change what roles reach' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN COALESCE(NEW, OLD);
+END $$;
+
+CREATE TRIGGER role_permissions_owner_ceiling
+  BEFORE INSERT OR UPDATE OR DELETE ON role_permissions
+  FOR EACH ROW EXECUTE FUNCTION altier_guard_permission_matrix();
+    $mig_16_sql$;
+    INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at)
+    VALUES ('6c880c8006b8d1872213db38cb788e9beff7439e42d001bc4e4c8e1efcf7442c', 1788246500000);
+    RAISE NOTICE 'applied: 0016_owner_ceiling';
+  END IF;
+END $mig_16$;
+
+-- ---------------------------------------------------------------
+-- migration: 0017_recurring_rent
+-- ---------------------------------------------------------------
+DO $mig_17$
+BEGIN
+  IF EXISTS (SELECT 1 FROM "drizzle"."__drizzle_migrations" WHERE hash = 'f2b325ba3f2b57f600ae7cf3d0f0f63f34630ad6854d6332f44760a3c6dd5dd7') THEN
+    RAISE NOTICE 'already applied: 0017_recurring_rent';
+  ELSE
+    EXECUTE $mig_17_sql$
+/* ------------------------------------------------------------------ *
+ * One rent charge per agreement per period.
+ *
+ * Rent is now raised as it comes due, on demand rather than by a job —
+ * the API runs serverless, with no process alive between requests to run
+ * one. So two people opening the app in the same minute can both find
+ * October unbilled. A lock serialises them in the ordinary case; this is
+ * what makes a second October impossible in every case.
+ * ------------------------------------------------------------------ */
+
+CREATE UNIQUE INDEX invoices_rent_period
+  ON invoices (booking_id, earns_from)
+  WHERE type = 'rent' AND booking_id IS NOT NULL;
+    $mig_17_sql$;
+    INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at)
+    VALUES ('f2b325ba3f2b57f600ae7cf3d0f0f63f34630ad6854d6332f44760a3c6dd5dd7', 1788332900000);
+    RAISE NOTICE 'applied: 0017_recurring_rent';
+  END IF;
+END $mig_17$;
+
+-- ---------------------------------------------------------------
+-- migration: 0018_one_tenancy_per_unit
+-- ---------------------------------------------------------------
+DO $mig_18$
+BEGIN
+  IF EXISTS (SELECT 1 FROM "drizzle"."__drizzle_migrations" WHERE hash = 'f5bb49a3cc33122a666c03bffe2d40eba20114de6433f615438fe32e465d72ea') THEN
+    RAISE NOTICE 'already applied: 0018_one_tenancy_per_unit';
+  ELSE
+    EXECUTE $mig_18_sql$
+/* ------------------------------------------------------------------ *
+ * One live agreement per unit at a time.
+ *
+ * Nothing checked a unit's existing agreements before adding another, so
+ * a second tenant could be checked into a home somebody was living in,
+ * each raising their own rent. The route now refuses with a reason; this
+ * is the rule itself, so it holds under two requests at once and on any
+ * path a route forgets.
+ *
+ * An agreement occupies its unit from its start until whoever was in it
+ * left, or until the term ends if nobody has yet — the end exclusive, so
+ * a renewal may begin the day the last one ends. A cancelled agreement
+ * occupies nothing.
+ * ------------------------------------------------------------------ */
+
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+ALTER TABLE bookings
+  ADD CONSTRAINT bookings_one_tenancy_per_unit
+  EXCLUDE USING gist (
+    property_id WITH =,
+    daterange(starts_on, coalesce(departed_on, ends_on), '[)') WITH &&
+  ) WHERE (status <> 'cancelled');
+    $mig_18_sql$;
+    INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at)
+    VALUES ('f5bb49a3cc33122a666c03bffe2d40eba20114de6433f615438fe32e465d72ea', 1788419300000);
+    RAISE NOTICE 'applied: 0018_one_tenancy_per_unit';
+  END IF;
+END $mig_18$;
+
 -- Done. Redeploy so the app picks up the code that uses this schema.

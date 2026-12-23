@@ -9,9 +9,12 @@
  * Run with `npm run db:check`.
  * ------------------------------------------------------------------ */
 
+import { dayIn } from '../../src/lib/dates.js'
+import { chargeSign, invoiceStatusOn, propertyStatusOn } from '../../src/lib/derive.js'
+import { paidThroughOf } from '../../src/lib/create.js'
 import { sql } from 'drizzle-orm'
 import { INVOICES } from '../../scripts/fixture/portfolio.js'
-import { DEFAULT_REMINDERS } from '../../src/lib/defaults.js'
+import { DEFAULT_REMINDERS, DEFAULT_TIMEZONE } from '../../src/lib/defaults.js'
 import { TODAY, iso } from '../../src/lib/dates.js'
 import { chargeClass, deferredPortion, earnedInMonth } from '../../src/lib/derive.js'
 import type { Invoice } from '../../src/lib/types.js'
@@ -111,7 +114,12 @@ console.log(`integrity check: ${orphanCount} orphaned links`)
 
 /* 8. The constraints actually reject. Valid data passing proves nothing
       about enforcement — each of these must be refused by the database. */
-const sample = rows[0]
+/* A rent charge with its agreement link taken off, so a copy of it is a
+   valid row in its own right. A straight copy would now be a second rent
+   charge for the same period on the same agreement, which 0017 refuses —
+   and the control below has to be a row with nothing wrong with it. */
+const rentRow = rows.find((r) => r.type === 'rent') ?? rows[0]
+const sample = { ...rentRow, bookingId: null }
 const rejects = async (label: string, row: Record<string, unknown>) => {
   try {
     await db.insert(t.invoices).values({ ...sample, id: `probe-${label}`, number: `PROBE-${label}`, ...row } as any)
@@ -141,6 +149,7 @@ await rejects('dated-without-payment', { amount: 1000, paidAmount: 0, paidOn: '2
 try {
   await db.insert(t.invoices).values({
     ...sample, id: 'probe-credit-ok', number: 'PROBE-CREDIT-OK', type: 'credit_note',
+    bookingId: rentRow.bookingId,
     amount: 1000, paidAmount: 0, paidOn: null, status: 'pending', method: null,
   } as any)
   await db.delete(t.invoices).where(sql`${t.invoices.id} = 'probe-credit-ok'`)
@@ -153,7 +162,10 @@ try {
 await rejects('credit-without-agreement', { type: 'credit_note', bookingId: null })
 /* And the sign lives in the type, not in the column: a negative amount
    would sail through every sum in the app unnoticed. */
-await rejects('negative-credit', { type: 'credit_note', amount: -1000 })
+await rejects('negative-credit', { type: 'credit_note', amount: -1000, bookingId: rentRow.bookingId })
+/* The same period of rent twice on one agreement — the copy is otherwise
+   exactly a row the database already holds. */
+await rejects('rent-period-twice', { bookingId: rentRow.bookingId })
 
 const badBooking = async () => {
   const b = (await db.select().from(t.bookings).limit(1))[0]
@@ -171,7 +183,7 @@ console.log(`constraint check: 7 invalid rows offered, all refused`)
 /* 9. The reader is the exact inverse of the seeder. A mis-mapped column
       would not fail any constraint — it would just quietly show the wrong
       thing on every page — so compare what comes back to what went in. */
-const portfolio = await readPortfolio(db, SEED_ORG)
+const portfolio = await readPortfolio(db, SEED_ORG, dayIn(DEFAULT_TIMEZONE))
 const data = await import('../../scripts/fixture/portfolio.js')
 
 /** Order is cosmetic for these, so compare them as sets. */
@@ -209,11 +221,32 @@ const diff = (a: unknown, b: unknown, path = ''): string | null => {
   return Object.is(a, b) ? null : `${path}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`
 }
 
+/* Two fields are worked out on read rather than stored, so the fixture's
+   copies are not what should come back. An invoice's status follows the
+   calendar, and a client's lifetime value is what the ledger collected —
+   the fixture's figure for the first client was 196 million against 75
+   million actually paid. Each is held to its derivation instead. */
+const day = dayIn(DEFAULT_TIMEZONE)
+const expectedInvoices = data.INVOICES.map((i) => ({ ...i, status: invoiceStatusOn(i, day) }))
+const collected = new Map<string, number>()
+for (const i of data.INVOICES) {
+  if (i.type === 'deposit') continue
+  collected.set(i.clientId, (collected.get(i.clientId) ?? 0) + chargeSign(i.type) * i.paidAmount)
+}
+const expectedClients = data.CLIENTS.map((c) => ({ ...c, lifetimeValue: collected.get(c.id) ?? 0 }))
+/* paidThrough too: the end of the unbroken run of periods paid in full. */
+const expectedBookings = data.BOOKINGS.map((b) => ({ ...b, paidThrough: paidThroughOf(data.INVOICES, b.id) }))
+/* And a unit's status, from who is living in it. */
+const expectedProperties = data.PROPERTIES.map((p) => ({
+  ...p,
+  ...propertyStatusOn(p.status, p.availableFrom, data.BOOKINGS.filter((b) => b.propertyId === p.id), day),
+}))
+
 for (const [name, fromDb, fromMemory] of [
-  ['properties', portfolio.properties, data.PROPERTIES],
-  ['clients', portfolio.clients, data.CLIENTS],
-  ['bookings', portfolio.bookings, data.BOOKINGS],
-  ['invoices', portfolio.invoices, data.INVOICES],
+  ['properties', portfolio.properties, expectedProperties],
+  ['clients', portfolio.clients, expectedClients],
+  ['bookings', portfolio.bookings, expectedBookings],
+  ['invoices', portfolio.invoices, expectedInvoices],
   ['maintenance', portfolio.maintenance, data.MAINTENANCE],
   ['team', portfolio.team, data.TEAM],
 ] as const) {

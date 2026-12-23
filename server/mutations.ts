@@ -8,18 +8,20 @@
  * ------------------------------------------------------------------ */
 
 import { randomUUID } from 'node:crypto'
-import { and, eq, ne, sql } from 'drizzle-orm'
+import { and, eq, inArray, ne, sql } from 'drizzle-orm'
 import type { Db } from './db/client.js'
 import * as t from './db/schema.js'
-import { openingCharges, settlementCharges } from '../src/lib/create.js'
+import { openingCharges, rentFallingDue, settlementCharges } from '../src/lib/create.js'
 import { dayIn } from '../src/lib/dates.js'
 import { holdBlocking, whyBlocked } from '../src/lib/occupancy.js'
 import { stayWindow } from '../src/lib/stay.js'
 import { assertSeatAvailable } from './workspace.js'
 import type {
-  Booking, Client, Invoice, MaintenancePriority, MaintenanceStatus, Property,
-  PropertyStatus, ReminderSettings, Role, TeamMember,
+  Booking, Client, Invoice, MaintenanceCategory, MaintenancePriority, MaintenanceStatus,
+  PaymentMethod, Property, PropertyStatus, ReminderSettings, Role, TeamMember,
 } from '../src/lib/types.js'
+import { MAINTENANCE_CATEGORIES } from '../src/lib/types.js'
+import { TRADE_FOR } from '../src/lib/labels.js'
 
 /**
  * The calendar day where the workspace is.
@@ -53,25 +55,158 @@ export interface Workspace {
 
 export class NotFound extends Error {}
 
+/**
+ * The agreement, held for the rest of the transaction.
+ *
+ * Every arrival and departure is a read, a guard on what the read said,
+ * and then a write — and the guard is worthless if another request can
+ * read the same row in between. It could: scope.ts opens an ordinary
+ * READ COMMITTED transaction, so two check-outs both saw departedOn as
+ * null, both passed, and both raised a settlement. Two credit notes for
+ * one departure, which a double-click was enough to produce.
+ *
+ * `for update` makes the second caller wait for the first to commit, so
+ * it reads the departure that just happened and refuses on it. Safe to
+ * use everywhere here: inWorkspace has already opened the transaction
+ * this takes its lifetime from.
+ */
+async function lockBooking(db: Db, w: Workspace, id: string) {
+  return requireOne(
+    await db.select().from(t.bookings)
+      .where(and(eq(t.bookings.id, id), eq(t.bookings.organizationId, w.organizationId)))
+      .for('update'),
+    `agreement ${id}`,
+  )
+}
+
+/**
+ * A figure or a date the caller got wrong.
+ *
+ * The routes check the shape of a body themselves; this is for the
+ * refusals that need the records to decide — an amount larger than the
+ * charge owes, a payment dated tomorrow — and so can only be made down
+ * here. Answered as 400, the same as its counterpart upstairs.
+ */
+export class BadInput extends Error {}
+
 async function requireOne<T>(rows: T[], what: string): Promise<T> {
   const row = rows[0]
   if (!row) throw new NotFound(`${what} not found`)
   return row
 }
 
-/** Settle an invoice in full. */
-export async function recordPayment(db: Db, w: Workspace, invoiceId: string) {
+export interface Payment {
+  /** Omitted settles whatever is still outstanding, which is what the
+   *  one-press "Record payment" in the ledger means. */
+  amount?: number
+  method?: PaymentMethod
+  /** The day the money moved, which may be before today and never after. */
+  paidOn?: string
+}
+
+/**
+ * Money against a charge.
+ *
+ * Takes an amount rather than assuming the whole thing: a part payment is
+ * ordinary, and recording it as settled in full loses the arrears. The
+ * figures are the server's — the request may say how much was received,
+ * never what the charge was worth.
+ *
+ * A credit note is the same operation pointing the other way: paying one
+ * is money leaving. So it carries a ceiling the others do not, because a
+ * refund can only return what actually came in — see below.
+ */
+export async function recordPayment(
+  db: Db, w: Workspace, invoiceId: string, payment: Payment = {},
+) {
   const invoice = await requireOne(
     await db.select().from(t.invoices)
       .where(and(eq(t.invoices.id, invoiceId), eq(t.invoices.organizationId, w.organizationId))),
     `invoice ${invoiceId}`,
   )
+
+  const outstanding = invoice.amount - invoice.paidAmount
+  if (outstanding <= 0) {
+    throw new Conflict(`${invoice.number} is already settled in full.`)
+  }
+
+  let amount = payment.amount ?? outstanding
+  if (!Number.isInteger(amount) || amount <= 0) {
+    throw new BadInput('A payment has to be a whole number of shillings above zero.')
+  }
+  if (amount > outstanding) {
+    throw new BadInput(
+      `${invoice.number} has ${outstanding} outstanding, so ${amount} is more than it owes.`,
+    )
+  }
+
+  /* The one ceiling that is not just arithmetic on this row.
+     A credit note offsets a charge, and its face value is the right
+     offset whether or not the charge was ever collected — that is what
+     makes the two net to nothing when a stay is cancelled unpaid. But
+     *paying* a credit note is cash going back out of the door, and there
+     is nothing to send back until some came in. Unguarded, a guest who
+     booked ten nights, paid nothing and left on the first day could be
+     refunded the whole ten, while still owing them. */
+  if (invoice.type === 'credit_note') {
+    const { refundable, returned } = await refundableAgainst(db, w, invoice)
+    if (refundable <= 0) {
+      throw new Conflict(returned > 0
+        ? `Everything collected on this agreement has already been returned (${returned}).`
+        : `Nothing has been collected on this agreement, so there is nothing to refund. `
+          + `${invoice.number} already cancels what was charged.`)
+    }
+    if (amount > refundable) {
+      throw new BadInput(
+        `Only ${refundable} has been collected on this agreement, so ${amount} is more `
+        + 'than there is to return.',
+      )
+    }
+  }
+
+  const paidOn = payment.paidOn ?? today(w)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) {
+    throw new BadInput('A payment date has to be a calendar date, as YYYY-MM-DD.')
+  }
+  if (paidOn > today(w)) {
+    throw new BadInput('A payment cannot be recorded for a day that has not happened yet.')
+  }
+
+  const paidAmount = invoice.paidAmount + amount
   await db.update(t.invoices).set({
-    status: 'paid',
-    paidAmount: invoice.amount,
-    paidOn: today(w),
-    method: invoice.method ?? 'bank_transfer',
+    status: paidAmount >= invoice.amount ? 'paid' : 'partial',
+    paidAmount,
+    paidOn,
+    method: payment.method ?? invoice.method ?? 'bank_transfer',
   }).where(eq(t.invoices.id, invoiceId))
+}
+
+/**
+ * What can still be sent back.
+ *
+ * Everything collected on the agreement the credit note belongs to, less
+ * everything already returned against it. Scoped to the agreement when
+ * the note names one and to the client when it does not, so a note left
+ * unlinked by a deleted agreement still has a ledger to answer to.
+ */
+async function refundableAgainst(
+  db: Db, w: Workspace, note: typeof t.invoices.$inferSelect,
+): Promise<{ refundable: number; returned: number }> {
+  const scope = note.bookingId
+    ? eq(t.invoices.bookingId, note.bookingId)
+    : eq(t.invoices.clientId, note.clientId)
+  const [sums] = await db.select({
+    collected: sql<number>`coalesce(sum(
+      case when ${t.invoices.type} <> 'credit_note' then ${t.invoices.paidAmount} else 0 end
+    ), 0)::int`,
+    returned: sql<number>`coalesce(sum(
+      case when ${t.invoices.type} = 'credit_note' then ${t.invoices.paidAmount} else 0 end
+    ), 0)::int`,
+  }).from(t.invoices)
+    .where(and(eq(t.invoices.organizationId, w.organizationId), scope))
+  const collected = sums?.collected ?? 0
+  const returned = sums?.returned ?? 0
+  return { refundable: Math.max(0, collected - returned), returned }
 }
 
 /** Chase an unpaid invoice, logged against the client's thread. */
@@ -165,31 +300,74 @@ export interface NewMaintenance {
   assigneeId?: string
   /** What it is expected to cost. This is what the board commits. */
   estimatedCost?: number
+  /** What kind of job it is; the trade sent for it follows from this. */
+  category?: MaintenanceCategory
 }
 
 export async function addMaintenance(db: Db, w: Workspace, input: NewMaintenance) {
-  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(t.maintenanceRequests)
-  const id = `m-new-${Date.now()}`
-  const reference = `MNT-${3400 + Number(n)}`
+  /* The request body is the only thing standing between this insert and
+     the database, so its shape is checked here rather than discovered as
+     a constraint violation with the statement attached. */
+  const title = String(input.title ?? '').trim()
+  if (!title) throw new BadInput('A job needs a title saying what needs doing.')
+  if (title.length > 200) throw new BadInput('Keep the title under 200 characters; detail goes below it.')
+  const priority = input.priority as string
+  if (!['urgent', 'high', 'medium', 'low'].includes(priority)) {
+    throw new BadInput('A priority has to be urgent, high, medium or low.')
+  }
+  const category = (input.category ?? 'structural') as string
+  if (!(MAINTENANCE_CATEGORIES as readonly string[]).includes(category)) {
+    throw new BadInput(`A category has to be one of ${MAINTENANCE_CATEGORIES.join(', ')}.`)
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(input.dueOn ?? ''))) {
+    throw new BadInput('A target date has to be a calendar date, as YYYY-MM-DD.')
+  }
+  const estimate = input.estimatedCost === undefined ? 0 : Number(input.estimatedCost)
+  if (!Number.isFinite(estimate) || estimate < 0) {
+    throw new BadInput('An estimate has to be zero or more.')
+  }
+  /* The property has to be one this workspace holds. A job against
+     nothing used to be accepted by the form and refused by a foreign key,
+     after the board had already announced it. */
+  await requireOne(
+    await db.select({ id: t.properties.id }).from(t.properties).where(and(
+      eq(t.properties.id, String(input.propertyId ?? '')),
+      eq(t.properties.organizationId, w.organizationId),
+    )),
+    `property ${input.propertyId}`,
+  )
+
+  /* The next number after the highest one taken, not one more than how
+     many there are. Counting worked until something was deleted — a
+     property going takes its jobs with it — after which the count fell
+     behind the numbers already used, the next reference collided with
+     one that existed, and so did every one after it. Maintenance stopped
+     being creatable at all, permanently, from one deletion. */
+  const [{ top }] = await db.select({
+    top: sql<number>`coalesce(max(nullif(regexp_replace(${t.maintenanceRequests.reference}, '\\D', '', 'g'), '')::int), 3399)`,
+  }).from(t.maintenanceRequests)
+    .where(eq(t.maintenanceRequests.organizationId, w.organizationId))
+  const id = `m-${randomUUID().slice(0, 12)}`
+  const reference = `MNT-${Number(top) + 1}`
 
   await db.insert(t.maintenanceRequests).values({
     id,
     organizationId: w.organizationId,
     reference,
     propertyId: input.propertyId,
-    title: input.title,
-    description: input.description?.trim() || 'Logged from the maintenance board.',
-    category: 'structural',
-    priority: input.priority,
+    title,
+    description: String(input.description ?? '').trim() || 'Logged from the maintenance board.',
+    category: category as MaintenanceCategory,
+    priority: priority as MaintenancePriority,
     status: 'reported',
-    vendor: input.vendor,
-    trade: 'Building',
+    vendor: String(input.vendor ?? '').trim(),
+    trade: TRADE_FOR[category as MaintenanceCategory],
     assigneeId: await assignableTo(db, w, input.assigneeId),
     reportedBy: w.name,
     reportedOn: today(w),
     dueOn: input.dueOn,
     completedOn: null,
-    estimatedCost: Math.max(0, Math.round(input.estimatedCost ?? 0)),
+    estimatedCost: Math.round(estimate),
     actualCost: null,
   })
   await db.insert(t.maintenanceEvents).values({
@@ -282,19 +460,50 @@ export async function addNote(db: Db, w: Workspace, clientId: string, text: stri
   })
 }
 
+/* Each lead time with the range that makes sense for it. A negative
+   lead time, or one of ten thousand days, was stored as given and then
+   drove the notifications — and now drives how far ahead rent is raised. */
+const LEADS: Array<[keyof ReminderSettings, string, number]> = [
+  ['rentDueLeadDays', 'Rent reminders', 60],
+  ['leaseExpiryLeadDays', 'Lease expiry reminders', 365],
+  ['checkInLeadHours', 'Arrival reminders', 168],
+  ['vacancyAlertDays', 'Vacancy alerts', 365],
+  ['maintenanceLeadDays', 'Maintenance reminders', 90],
+]
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/
+
 export async function updateReminders(db: Db, w: Workspace, patch: Partial<ReminderSettings>) {
   const set: Record<string, unknown> = { updatedAt: new Date() }
-  if (patch.rentDueLeadDays !== undefined) set.rentDueLeadDays = patch.rentDueLeadDays
-  if (patch.leaseExpiryLeadDays !== undefined) set.leaseExpiryLeadDays = patch.leaseExpiryLeadDays
-  if (patch.checkInLeadHours !== undefined) set.checkInLeadHours = patch.checkInLeadHours
-  if (patch.vacancyAlertDays !== undefined) set.vacancyAlertDays = patch.vacancyAlertDays
-  if (patch.maintenanceLeadDays !== undefined) set.maintenanceLeadDays = patch.maintenanceLeadDays
-  if (patch.channels !== undefined) set.channels = patch.channels
-  if (patch.digest !== undefined) set.digest = patch.digest
+  for (const [key, label, max] of LEADS) {
+    const value = patch[key]
+    if (value === undefined) continue
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > max) {
+      throw new BadInput(`${label} have to be a whole number from 0 to ${max}.`)
+    }
+    set[key] = value
+  }
+  if (patch.channels !== undefined) {
+    const c = patch.channels as unknown as Record<string, unknown>
+    const names = ['inApp', 'email', 'sms', 'push']
+    if (!c || typeof c !== 'object' || names.some((n) => typeof c[n] !== 'boolean')) {
+      throw new BadInput('Channels have to say on or off for in-app, email, SMS and push.')
+    }
+    set.channels = { inApp: c.inApp, email: c.email, sms: c.sms, push: c.push }
+  }
+  if (patch.digest !== undefined) {
+    if (!['off', 'daily', 'weekly'].includes(patch.digest as string)) {
+      throw new BadInput('A digest is off, daily or weekly.')
+    }
+    set.digest = patch.digest
+  }
   if (patch.quietHours !== undefined) {
-    set.quietHoursEnabled = patch.quietHours.enabled
-    set.quietHoursFrom = patch.quietHours.from
-    set.quietHoursTo = patch.quietHours.to
+    const q = patch.quietHours
+    if (typeof q?.enabled !== 'boolean' || !CLOCK.test(String(q?.from)) || !CLOCK.test(String(q?.to))) {
+      throw new BadInput('Quiet hours need on or off, and a start and end as HH:MM.')
+    }
+    set.quietHoursEnabled = q.enabled
+    set.quietHoursFrom = q.from
+    set.quietHoursTo = q.to
   }
   await db.update(t.reminderSettings).set(set)
     .where(eq(t.reminderSettings.organizationId, w.organizationId))
@@ -322,18 +531,28 @@ const propertyColumns = (p: Property, organizationId: string) => ({
 })
 
 /** Replaces a property's amenity set; they are rows, not an array column. */
-async function writeAmenities(db: Db, w: Workspace, propertyId: string, amenities: string[]) {
+async function writeAmenities(db: Db, w: Workspace, propertyId: string, amenities: unknown) {
+  /* A list of names. A string used to be iterated a letter at a time —
+     "Pool" was saved as P, o, o, l — so anything else is refused. */
+  if (!Array.isArray(amenities) || amenities.some((a) => typeof a !== 'string')) {
+    throw new BadInput('Amenities have to be a list of names.')
+  }
   await db.delete(t.propertyAmenities).where(eq(t.propertyAmenities.propertyId, propertyId))
-  const rows = [...new Set(amenities)]
+  const rows = [...new Set(amenities.map((a: string) => a.trim()).filter(Boolean))]
     .map((amenity) => ({ organizationId: w.organizationId, propertyId, amenity }))
   if (rows.length) await db.insert(t.propertyAmenities).values(rows)
 }
 
 export async function addProperty(db: Db, w: Workspace, property: Property) {
   await db.insert(t.properties).values(propertyColumns(property, w.organizationId))
-  await writeAmenities(db, w, property.id, property.amenities)
-  if (property.maintenanceNotes.length) {
-    await db.insert(t.propertyNotes).values(property.maintenanceNotes.map((note, i) => ({
+  /* A manager sees the properties assigned to them, and a property nobody
+     has been assigned to yet is invisible to the manager who just created
+     it — so before anything else is written against it, it is theirs.
+     The function decides; for an owner or accountant it does nothing. */
+  await db.execute(sql`select altier_claim_property(${property.id})`)
+  await writeAmenities(db, w, property.id, property.amenities ?? [])
+  if ((property.maintenanceNotes ?? []).length) {
+    await db.insert(t.propertyNotes).values((property.maintenanceNotes ?? []).map((note, i) => ({
       id: `${property.id}-note-${i}`, organizationId: w.organizationId,
       propertyId: property.id, position: i, note,
     })))
@@ -351,32 +570,87 @@ export async function updateProperty(db: Db, w: Workspace, id: string, property:
   const { id: _ignored, code: _code, organizationId: _org, ...columns } =
     propertyColumns(property, w.organizationId)
   await db.update(t.properties).set(columns).where(eq(t.properties.id, id))
-  await writeAmenities(db, w, id, property.amenities)
+  /* Left alone when the edit does not mention them. An edit that only
+     changed the price used to wipe every amenity on the unit. */
+  if (property.amenities !== undefined) await writeAmenities(db, w, id, property.amenities)
 }
 
 export async function addClient(db: Db, w: Workspace, client: Client) {
+  /* Every unit named has to be one this person looks after. Checked here,
+     where it can be said plainly, rather than left to the policy on the
+     link table, which would refuse just the same with less to go on. */
+  const wanted = [...new Set(client.propertyIds ?? [])]
+  if (wanted.length) {
+    const visible = await db.select({ id: t.properties.id }).from(t.properties)
+      .where(and(
+        eq(t.properties.organizationId, w.organizationId),
+        inArray(t.properties.id, wanted),
+      ))
+    const missing = wanted.filter((id) => !visible.some((v) => v.id === id))
+    if (missing.length) throw new NotFound(`property ${missing[0]} not found`)
+  }
+
   await db.insert(t.clients).values({
     id: client.id, organizationId: w.organizationId,
     name: client.name, kind: client.kind, email: client.email,
     phone: client.phone, nationality: client.nationality, since: client.since,
     status: client.status, notes: client.notes,
     emergencyContact: client.emergencyContact,
-    lifetimeValue: client.lifetimeValue, rating: client.rating,
+    /* Derived from the ledger on read now; whatever the request says is
+       not a figure anybody earned. */
+    lifetimeValue: 0, rating: Math.max(0, Math.min(5, Number(client.rating) || 0)),
   })
-  if (client.propertyIds.length) {
+  if (wanted.length) {
     await db.insert(t.clientProperties).values(
-      [...new Set(client.propertyIds)].map((propertyId) => ({
+      wanted.map((propertyId) => ({
         organizationId: w.organizationId, clientId: client.id, propertyId,
       })),
     )
   }
-  if (client.communications.length) {
-    await db.insert(t.communications).values(client.communications.map((c) => ({
+  if ((client.communications ?? []).length) {
+    await db.insert(t.communications).values((client.communications ?? []).map((c) => ({
       id: c.id, organizationId: w.organizationId,
       clientId: client.id, channel: c.channel, direction: c.direction,
       subject: c.subject, preview: c.preview, at: c.at, author: c.author,
     })))
   }
+
+  /* A manager sees the clients linked to their properties. One created
+     with no link would be saved and then vanish from the list of the
+     person who made it — and could never be booked, because the booking
+     form can only offer clients it can see. Refused instead, which rolls
+     the whole insert back. An owner sees every client, so this never
+     fires for them. */
+  const [seen] = await db.select({ id: t.clients.id }).from(t.clients)
+    .where(eq(t.clients.id, client.id))
+  if (!seen) {
+    throw new BadInput(
+      'Link this client to one of the properties you look after, or you will not be '
+      + 'able to see them once they are saved.',
+    )
+  }
+}
+
+/**
+ * The figures an agreement is made of, checked before any of them is used.
+ * An edit used to accept a negative rate and a negative deposit, which the
+ * settlement arithmetic then multiplied by days.
+ */
+function assertTerms(booking: Partial<Booking>) {
+  const whole = (value: unknown, what: string, { optional = false } = {}) => {
+    if (value === undefined || value === null) {
+      if (optional) return
+      throw new BadInput(`An agreement needs ${what}.`)
+    }
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+      throw new BadInput(`${what[0].toUpperCase()}${what.slice(1)} has to be a whole number, zero or more.`)
+    }
+  }
+  whole(booking.rate, 'a rate', { optional: true })
+  whole(booking.deposit, 'a deposit', { optional: true })
+  whole(booking.advanceMonths, 'the advance months', { optional: true })
+  whole(booking.noticeDays, 'the notice period', { optional: true })
+  whole(booking.guests, 'the number of guests', { optional: true })
 }
 
 /**
@@ -392,11 +666,16 @@ export async function addBooking(db: Db, w: Workspace, booking: Booking, invoice
     )),
     `property ${booking.propertyId}`,
   )
+  /* Held for the transaction, because the one-home rule below is a read
+     of this client's agreements followed by an insert, and without the
+     lock two requests arriving together both read "not housed" and both
+     went ahead — reproducibly, four times out of four. The client is the
+     right row to serialise on: the rule is about them, not the unit. */
   const client = await requireOne(
     await db.select({ id: t.clients.id, name: t.clients.name }).from(t.clients).where(and(
       eq(t.clients.id, booking.clientId),
       eq(t.clients.organizationId, w.organizationId),
-    )),
+    )).for('update'),
     `client ${booking.clientId}`,
   )
 
@@ -406,6 +685,7 @@ export async function addBooking(db: Db, w: Workspace, booking: Booking, invoice
      for two homes, from one mis-click. Checked here rather than only in
      the form, because the form is a convenience and this is the rule. */
   await assertNotAlreadyHoused(db, w, booking, client.name)
+  await assertUnitFree(db, w, booking)
 
   /* What the unit is let at, unless this agreement says otherwise.
      A rate of zero used to be stored as written and raise no charge at
@@ -413,10 +693,15 @@ export async function addBooking(db: Db, w: Workspace, booking: Booking, invoice
      million shillings and appear on the client's account owing nothing.
      The property is the authority on what it costs; the agreement only
      overrides it deliberately. */
+  assertTerms(booking)
   const rate = booking.rate > 0 ? booking.rate : property.price
-  const deposit = booking.deposit > 0
-    ? booking.deposit
-    : (booking.mode === 'short_stay' ? Math.round(property.price * 1.5) : property.price * 2)
+  /* Zero is an answer. A deposit left out takes the property's usual one;
+     a deposit of zero — most short stays take none — is zero. Both used
+     to mean "use the default", so declining a deposit billed one anyway,
+     and the check-out screen then told the guest it was being held. */
+  const deposit = booking.deposit === undefined || booking.deposit === null
+    ? (booking.mode === 'short_stay' ? Math.round(property.price * 1.5) : property.price * 2)
+    : booking.deposit
 
   /* No transaction opened here: the request already runs inside one, so
      these writes either all land or all roll back with the rest of it. A
@@ -444,13 +729,28 @@ export async function addBooking(db: Db, w: Workspace, booking: Booking, invoice
   }
 
   if (invoices.length) {
+    /* The schedule may come from the request — the form works it out to
+       show it before saving — but nothing about money having moved can.
+       Every opening charge starts unpaid, against this agreement, this
+       client and this unit. They used to be stored as sent, so a request
+       could open a tenancy with its charges already marked paid: cash in
+       the ledger that nobody ever received. A credit note is raised by a
+       departure and never arrives with an agreement. */
+    for (const i of invoices) {
+      if (i.type === 'credit_note') {
+        throw new BadInput('An agreement cannot open with a credit note on it.')
+      }
+      if (typeof i.amount !== 'number' || !Number.isInteger(i.amount) || i.amount < 0) {
+        throw new BadInput('A charge has to be a whole number of shillings, zero or more.')
+      }
+    }
     await db.insert(t.invoices).values(invoices.map((i) => ({
       id: i.id, organizationId: w.organizationId,
-      number: i.number, propertyId: i.propertyId, clientId: i.clientId,
-      bookingId: i.bookingId, type: i.type, issuedOn: i.issuedOn, dueOn: i.dueOn,
+      number: i.number, propertyId: booking.propertyId, clientId: booking.clientId,
+      bookingId: booking.id, type: i.type, issuedOn: i.issuedOn, dueOn: i.dueOn,
       amount: i.amount, earnsFrom: i.earnsFrom, earnsTo: i.earnsTo,
-      paidAmount: i.paidAmount, status: i.status, method: i.method,
-      paidOn: i.paidOn, memo: i.memo,
+      paidAmount: 0, status: 'pending' as const, method: null,
+      paidOn: null, memo: i.memo,
     })))
   }
 
@@ -471,6 +771,108 @@ export async function addBooking(db: Db, w: Workspace, booking: Booking, invoice
 }
 
 /**
+ * Raises the rent that has come due across one workspace.
+ *
+ * Called as the portfolio is read, because the API is serverless and no
+ * process lives between requests to run a schedule. Runs as the service
+ * rather than as the viewer — keeping the books current is not something
+ * a viewer does, and a tenant's own load should not be refused for it —
+ * so every query names the workspace explicitly.
+ *
+ * Its own short transaction, holding a lock on the workspace for its
+ * length, so two loads in the same minute raise October once between
+ * them; the unique index on (agreement, period) is the backstop. Kept out
+ * of the request's transaction on purpose: a check-out in flight holds
+ * its agreement for update, and an insert referencing that agreement from
+ * inside the same request would wait on itself.
+ */
+export async function raiseDueRent(db: Db, organizationId: string, today: string) {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'rent:' + organizationId}))`)
+
+    const [settings] = await tx.select({ lead: t.reminderSettings.rentDueLeadDays })
+      .from(t.reminderSettings).where(eq(t.reminderSettings.organizationId, organizationId))
+    const leadDays = Math.max(0, Math.min(60, Number(settings?.lead ?? 0)))
+
+    const live = await tx.select().from(t.bookings).where(and(
+      eq(t.bookings.organizationId, organizationId),
+      inArray(t.bookings.mode, ['long_term', 'rental']),
+      ne(t.bookings.status, 'cancelled'),
+      sql`${t.bookings.departedOn} is null`,
+      sql`${t.bookings.startsOn} <= ${today}::date + ${leadDays}::int`,
+    ))
+    if (!live.length) return 0
+
+    const charges = await tx.select().from(t.invoices).where(and(
+      eq(t.invoices.organizationId, organizationId),
+      inArray(t.invoices.bookingId, live.map((b) => b.id)),
+    ))
+    const numbers = (await tx.select({ number: t.invoices.number }).from(t.invoices)
+      .where(eq(t.invoices.organizationId, organizationId))).map((r) => r.number)
+
+    const raised: Invoice[] = []
+    for (const b of live) {
+      const due = rentFallingDue(
+        {
+          id: b.id, reference: b.reference, propertyId: b.propertyId, clientId: b.clientId,
+          mode: b.mode, status: b.status, rate: b.rate, start: b.startsOn, end: b.endsOn,
+          departedOn: b.departedOn,
+        },
+        charges as unknown as Invoice[],
+        today,
+        [...numbers, ...raised.map((i) => i.number)],
+        leadDays,
+      )
+      raised.push(...due)
+    }
+    if (!raised.length) return 0
+
+    await tx.insert(t.invoices).values(raised.map((i) => ({
+      id: i.id, organizationId, number: i.number, propertyId: i.propertyId,
+      clientId: i.clientId, bookingId: i.bookingId, type: i.type,
+      issuedOn: i.issuedOn, dueOn: i.dueOn, amount: i.amount,
+      earnsFrom: i.earnsFrom, earnsTo: i.earnsTo, paidAmount: 0, status: 'pending' as const,
+      method: null, paidOn: null, memo: i.memo,
+    }))).onConflictDoNothing()
+    return raised.length
+  })
+}
+
+/**
+ * Refuses an agreement that would overlap another on the same unit.
+ *
+ * Nothing looked before, so a second tenant could be checked into a home
+ * somebody was living in, each with their own rent. 0018's exclusion
+ * constraint is the rule; this is the same test asked first, so the
+ * refusal can name the agreement in the way.
+ */
+async function assertUnitFree(
+  db: Db, w: Workspace,
+  booking: Pick<Booking, 'propertyId' | 'start' | 'end' | 'status'> & { departedOn?: string | null },
+  excludeId?: string,
+) {
+  if (booking.status === 'cancelled') return
+  const until = booking.departedOn ?? booking.end ?? null
+  const [clash] = await db.select({
+    reference: t.bookings.reference, startsOn: t.bookings.startsOn,
+    endsOn: t.bookings.endsOn, departedOn: t.bookings.departedOn,
+  }).from(t.bookings).where(and(
+    eq(t.bookings.organizationId, w.organizationId),
+    eq(t.bookings.propertyId, booking.propertyId),
+    ne(t.bookings.status, 'cancelled'),
+    excludeId ? ne(t.bookings.id, excludeId) : undefined,
+    sql`daterange(${t.bookings.startsOn}, coalesce(${t.bookings.departedOn}, ${t.bookings.endsOn}), '[)')
+        && daterange(${booking.start}::date, ${until}::date, '[)')`,
+  )).limit(1)
+  if (!clash) return
+  const to = clash.departedOn ?? clash.endsOn
+  throw new Conflict(
+    `This unit is already let under ${clash.reference} from ${clash.startsOn}`
+    + `${to ? ` to ${to}` : ', open-ended'}. An agreement cannot overlap another on the same unit.`,
+  )
+}
+
+/**
  * Refuses to place a client who is still in somewhere else.
  *
  * Reads the agreements rather than the client_properties links: a link
@@ -482,6 +884,10 @@ export async function addBooking(db: Db, w: Workspace, booking: Booking, invoice
 async function assertNotAlreadyHoused(
   db: Db, w: Workspace, booking: Booking, clientName: string,
 ) {
+  /* A record of a stay that is over, or one that never happened, places
+     nobody anywhere. Refusing them — "still in A" — stopped anybody
+     entering a client's history while they lived somewhere. */
+  if (booking.status === 'completed' || booking.status === 'cancelled') return
   const held = await db.select({
     id: t.bookings.id,
     propertyId: t.bookings.propertyId,
@@ -538,11 +944,8 @@ export async function updateClient(db: Db, w: Workspace, id: string, client: Cli
 }
 
 export async function updateBooking(db: Db, w: Workspace, id: string, booking: Booking) {
-  const existing = await requireOne(
-    await db.select().from(t.bookings)
-      .where(and(eq(t.bookings.id, id), eq(t.bookings.organizationId, w.organizationId))),
-    `agreement ${id}`,
-  )
+  assertTerms(booking)
+  const existing = await lockBooking(db, w, id)
   /* Which unit and which client an agreement is for decides what was
      already charged against it, so an edit may not move either. */
   if (booking.propertyId !== existing.propertyId || booking.clientId !== existing.clientId) {
@@ -550,6 +953,17 @@ export async function updateBooking(db: Db, w: Workspace, id: string, booking: B
   }
   if (booking.end && booking.end <= booking.start) {
     throw new Conflict('An agreement cannot end on or before the day it starts. Cancel it instead.')
+  }
+  /* Reopening a cancelled agreement, or moving its dates, has to pass the
+     same two rules as making one. Reopening skipped both, so a client
+     could end up holding two homes and a home two live agreements. */
+  if (booking.status !== 'cancelled') {
+    if (existing.status === 'cancelled') {
+      const [who] = await db.select({ name: t.clients.name }).from(t.clients)
+        .where(eq(t.clients.id, existing.clientId))
+      await assertNotAlreadyHoused(db, w, { ...booking, id }, who?.name ?? 'This client')
+    }
+    await assertUnitFree(db, w, { ...booking, departedOn: existing.departedOn }, id)
   }
   await db.update(t.bookings).set({
     status: booking.status, startsOn: booking.start, endsOn: booking.end,
@@ -582,11 +996,7 @@ export async function updateBooking(db: Db, w: Workspace, id: string, booking: B
  * days late did not arrive on the day the agreement says.
  */
 export async function checkIn(db: Db, w: Workspace, id: string, on?: string) {
-  const booking = await requireOne(
-    await db.select().from(t.bookings)
-      .where(and(eq(t.bookings.id, id), eq(t.bookings.organizationId, w.organizationId))),
-    `agreement ${id}`,
-  )
+  const booking = await lockBooking(db, w, id)
   if (booking.status === 'cancelled') {
     throw new Conflict('That agreement was cancelled, so nobody is arriving on it.')
   }
@@ -632,11 +1042,7 @@ export async function checkIn(db: Db, w: Workspace, id: string, on?: string) {
 export async function checkOut(
   db: Db, w: Workspace, id: string, on?: string, settle = true,
 ) {
-  const booking = await requireOne(
-    await db.select().from(t.bookings)
-      .where(and(eq(t.bookings.id, id), eq(t.bookings.organizationId, w.organizationId))),
-    `agreement ${id}`,
-  )
+  const booking = await lockBooking(db, w, id)
   if (!booking.arrivedOn) {
     throw new Conflict('Nobody has checked in on that agreement yet.')
   }
@@ -815,9 +1221,29 @@ export async function deleteProperty(db: Db, w: Workspace, id: string) {
       .where(and(eq(t.properties.id, id), eq(t.properties.organizationId, w.organizationId))),
     `property ${id}`,
   )
-  // invoices reference clients with ON DELETE RESTRICT, so clear them first.
-  await db.delete(t.invoices).where(eq(t.invoices.propertyId, id))
-  await db.delete(t.bookings).where(eq(t.bookings.propertyId, id))
+  const [{ n: agreements }] = await db.select({ n: sql<number>`count(*)::int` })
+    .from(t.bookings).where(eq(t.bookings.propertyId, id))
+  const [{ n: charges }] = await db.select({ n: sql<number>`count(*)::int` })
+    .from(t.invoices).where(eq(t.invoices.propertyId, id))
+
+  /* The same rule a client has, for the same reason. This used to delete
+     every charge on the unit first — paid ones included — so removing a
+     property erased the record of money that had actually moved, and
+     a manager scoped to one unit could take seventeen invoices with it.
+     A property with history is retired, not removed. */
+  if (agreements > 0 || charges > 0) {
+    throw new Conflict(
+      `${describe(agreements, 'agreement')} and ${describe(charges, 'charge')} reference this property, `
+      + 'so removing it would destroy that history. Mark it inactive instead.',
+    )
+  }
+
+  /* Nothing financial left, so what remains is the property's own detail
+     and the access granted to it. The access rows carry no foreign key,
+     and left behind they handed a re-created property with the same id
+     straight back to whoever was assigned the old one. */
+  await db.delete(t.memberProperties).where(eq(t.memberProperties.propertyId, id))
+  await db.delete(t.invitationProperties).where(eq(t.invitationProperties.propertyId, id))
   await db.delete(t.properties).where(eq(t.properties.id, id))
 }
 
@@ -841,22 +1267,61 @@ export async function deleteClient(db: Db, w: Workspace, id: string) {
       + 'so removing them would destroy that history. Mark them as past instead.',
     )
   }
+
+  /* A portal login is granted from this record and has to leave with it.
+     Left behind, it kept working: it reached whatever record next took
+     this id, because the policy matches on the id and ids are supplied by
+     the caller. And with the record gone there was no longer a screen to
+     close it from. The foreign key added in 0013 is the backstop; this is
+     the part that also ends the sessions and retires the account. */
+  const [portal] = await db.select({
+    id: t.organizationMembers.id,
+    profileId: t.organizationMembers.profileId,
+  })
+    .from(t.organizationMembers).where(and(
+      eq(t.organizationMembers.organizationId, w.organizationId),
+      eq(t.organizationMembers.clientId, id),
+    ))
+  if (portal) await retirePortalLogin(db, w, portal)
+
   await db.delete(t.clients).where(eq(t.clients.id, id))
 }
 
 export async function deleteBooking(db: Db, w: Workspace, id: string) {
-  const booking = await requireOne(
-    await db.select().from(t.bookings)
-      .where(and(eq(t.bookings.id, id), eq(t.bookings.organizationId, w.organizationId))),
-    `agreement ${id}`,
-  )
-  /* A charge that was actually paid is a record of money that moved, so it
-     survives the agreement, unlinked. One that was never paid was only ever
-     an expectation this agreement created, and goes with it — otherwise a
-     mistaken agreement leaves arrears behind that nobody owes. */
-  await db.delete(t.invoices)
-    .where(and(eq(t.invoices.bookingId, id), eq(t.invoices.paidAmount, 0)))
-  await db.update(t.invoices).set({ bookingId: null }).where(eq(t.invoices.bookingId, id))
+  const booking = await lockBooking(db, w, id)
+
+  /* Deleting is for an agreement that should never have been recorded:
+     nobody moved in and no money moved. Anything else is history, and
+     history is ended, not erased — the same rule a client and a property
+     already keep.
+
+     The old rule tried to have it both ways. Unpaid charges went with the
+     agreement and paid ones stayed behind unlinked, which left orphans in
+     the ledger belonging to no agreement; a pending credit note — a refund
+     the business owes — counted as unpaid and was silently destroyed; and
+     once a credit note had been refunded the unlinking broke the
+     constraint that a credit note names its agreement, so the delete
+     failed with a raw database message and could never succeed. */
+  const charges = await db.select({
+    type: t.invoices.type, paidAmount: t.invoices.paidAmount,
+  }).from(t.invoices).where(eq(t.invoices.bookingId, id))
+  const paid = charges.filter((c) => c.paidAmount > 0).length
+  const credits = charges.filter((c) => c.type === 'credit_note').length
+  if (booking.arrivedOn || paid > 0 || credits > 0) {
+    const why = [
+      booking.arrivedOn && `they checked in on ${booking.arrivedOn}`,
+      paid > 0 && `${describe(paid, 'charge')} with money against ${paid === 1 ? 'it' : 'them'}`,
+      credits > 0 && `${describe(credits, 'credit note')}`,
+    ].filter(Boolean).join(', ')
+    throw new Conflict(
+      `${booking.reference} has history — ${why} — so it is kept. End it instead.`,
+    )
+  }
+
+  /* A mistake, then. Every charge on it is unpaid, and was only ever an
+     expectation this agreement created, so it goes with it rather than
+     leaving arrears behind that nobody owes. */
+  await db.delete(t.invoices).where(eq(t.invoices.bookingId, id))
   await db.delete(t.bookings).where(eq(t.bookings.id, id))
   await db.update(t.properties)
     .set({ status: 'available', availableFrom: null })
@@ -1090,12 +1555,19 @@ export async function grantPortalAccess(
     ))
   if (existingPortal.length) throw new Conflict('That record already has portal access.')
 
-  const [existing] = await db.select({ id: t.profiles.id }).from(t.profiles)
-    .where(sql`lower(${t.profiles.email}) = ${email}`)
-  if (existing) {
+  /* Asked through a function that reads unscoped, because a plain select
+     here only ever saw this workspace's own profiles. For anybody else's
+     address it found nothing, carried on, and the insert raised — a 500
+     with the statement and the password hash in it, where this refusal
+     was what the code meant to do. */
+  const [{ taken }] = await db.select({
+    taken: sql<boolean>`altier_profile_exists(${email})`,
+  }).from(sql`(select 1) as one`)
+  if (taken) {
     throw new Conflict(
-      `${email} already has an Altier account, so portal access has to be `
-      + 'invited rather than created here.',
+      `${email} already has an Altier account. Portal access creates a new `
+      + 'login, so it cannot use that address — give this record an address '
+      + 'of its own, or ask them to sign in with the account they have.',
     )
   }
   const profileId = await createProfile(db, {
@@ -1128,6 +1600,52 @@ export async function revokePortalAccess(db: Db, w: Workspace, clientId: string)
   ))
   const membership = rows[0]
   if (!membership) throw new NotFound('That record has no portal access.')
+  await retirePortalLogin(db, w, membership)
+}
+
+/**
+ * Taking a portal login out of service.
+ *
+ * Removing the membership alone used to leave the profile and its
+ * password behind, which had two costs: the credentials still
+ * authenticated — reaching nothing, but answering — and granting access
+ * again collided with the leftover profile and failed. So the account
+ * goes too, once we are sure it exists for nothing else.
+ *
+ * "Nothing else" is read unscoped on purpose. A tenant who is also a
+ * landlord in another workspace, or who signs in with Google, owns that
+ * account beyond this record, and this workspace does not get to delete
+ * it — the membership is withdrawn and the account is left alone.
+ */
+async function retirePortalLogin(
+  db: Db, w: Workspace, membership: { id: string; profileId: string },
+) {
+  const [elsewhere] = await db.select({ n: sql<number>`count(*)::int` })
+    .from(t.organizationMembers)
+    .where(and(
+      eq(t.organizationMembers.profileId, membership.profileId),
+      ne(t.organizationMembers.id, membership.id),
+    ))
+  const [linked] = await db.select({ n: sql<number>`count(*)::int` })
+    .from(t.identities)
+    .where(eq(t.identities.profileId, membership.profileId))
+
+  if ((elsewhere?.n ?? 0) === 0 && (linked?.n ?? 0) === 0) {
+    /* The account exists for this record and nothing else, so it goes.
+       Order matters and is easy to get wrong: a profile is visible to
+       this caller *because* of the membership, so deleting the membership
+       first puts the profile out of reach and the delete below matches
+       nothing — quietly, which is how the login survived its own
+       revocation. Deleting the profile while the membership still stands
+       takes the membership, the sessions and every way back in with it,
+       by cascade. */
+    await db.delete(t.profiles).where(eq(t.profiles.id, membership.profileId))
+    return
+  }
+
+  /* The account lives on for its other work — another workspace, or a
+     Google sign-in — so this workspace withdraws the membership and ends
+     its own sessions, and leaves the account alone. */
   await db.delete(t.organizationMembers).where(eq(t.organizationMembers.id, membership.id))
   await db.delete(t.sessions).where(and(
     eq(t.sessions.profileId, membership.profileId),

@@ -226,10 +226,19 @@ export interface Invoice {
   earnsTo: string
   paidAmount: number
   status: InvoiceStatus
-  method: 'bank_transfer' | 'card' | 'mobile_money' | 'cash' | null
+  method: PaymentMethod | null
   paidOn: string | null
   memo: string
 }
+
+/** How money moved. Named, so a route can check one against the list. */
+export const PAYMENT_METHODS = ['bank_transfer', 'card', 'mobile_money', 'cash'] as const
+export type PaymentMethod = typeof PAYMENT_METHODS[number]
+
+export const MAINTENANCE_CATEGORIES = [
+  'plumbing', 'electrical', 'hvac', 'appliance', 'structural', 'cleaning', 'safety', 'grounds',
+] as const
+export type MaintenanceCategory = typeof MAINTENANCE_CATEGORIES[number]
 
 export type MaintenancePriority = 'urgent' | 'high' | 'medium' | 'low'
 export type MaintenanceStatus =
@@ -251,7 +260,7 @@ export interface MaintenanceRequest {
   propertyId: string
   title: string
   description: string
-  category: 'plumbing' | 'electrical' | 'hvac' | 'appliance' | 'structural' | 'cleaning' | 'safety' | 'grounds'
+  category: MaintenanceCategory
   priority: MaintenancePriority
   status: MaintenanceStatus
   vendor: string

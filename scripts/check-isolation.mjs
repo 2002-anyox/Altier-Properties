@@ -294,6 +294,37 @@ if (staff) {
      VALUES ('om-trespass', 'org-rival', $1, 'owner', 'Owner', 'active', CURRENT_DATE)`,
     [home.p], home.p, home.o,
   )
+  /* The flag every policy defers to. A request could update its own
+     profile row, and nothing below the routes stopped that update naming
+     this column. */
+  await refusedWrite(
+    'and nobody can make themselves a super admin',
+    `UPDATE profiles SET is_super_admin = true WHERE id = $1`,
+    [home.p], home.p, home.o,
+  )
+  await refusedWrite(
+    'nor create an account that already is one',
+    `INSERT INTO profiles (id, name, email, is_super_admin)
+     VALUES ('pr-crowned', 'Crowned', 'crowned@example.com', true)`,
+    [], home.p, home.o,
+  )
+
+  /* Ownership stays with owners even for somebody the routes would let
+     through. Asserted as a staff member writing directly, so this holds
+     whatever a future route forgets to check. */
+  if (staff) {
+    await refusedWrite(
+      'a non-owner cannot make themselves an owner',
+      `UPDATE organization_members SET role = 'owner' WHERE id = $1`,
+      [staff.m], staff.p, staff.o,
+    )
+    await refusedWrite(
+      'nor rewrite what a role reaches',
+      `INSERT INTO role_permissions (organization_id, role, permission, allowed)
+       VALUES ($1, 'staff', 'edit:payments', true)`,
+      [staff.o], staff.p, staff.o,
+    )
+  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -382,6 +413,14 @@ async function sharedNumbering() {
   }
 }
 await sharedNumbering()
+
+/* Leave the database as it was found. The rival workspace exists only to
+   be looked at from the other side, and left behind it is a second
+   customer as far as anything else can tell — enough, for one, to make
+   the seeder refuse the next run, which CI does straight after this. */
+await client.query(`DELETE FROM properties WHERE organization_id = 'org-rival'`)
+await client.query(`DELETE FROM organizations WHERE id = 'org-rival'`)
+await client.query(`DELETE FROM profiles WHERE id = 'pr-rival-owner'`)
 
 await client.end()
 console.log(failures === 0 ? '\nISOLATION CHECK CLEAN\n' : `\n${failures} ISOLATION CHECK(S) FAILED\n`)

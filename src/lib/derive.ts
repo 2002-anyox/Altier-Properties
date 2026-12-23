@@ -1,7 +1,7 @@
 import { TODAY, addDays, daysBetween, iso } from './dates.js'
 import { presentation } from './money.js'
 import type {
-  Booking, ChargeType, Client, Invoice, MaintenanceRequest, Property, PropertyStatus,
+  Booking, ChargeType, Client, Invoice, InvoiceStatus, MaintenanceRequest, Property, PropertyStatus,
 } from './types.js'
 
 /**
@@ -40,6 +40,65 @@ export const chargeSign = (type: ChargeType) => (type === 'credit_note' ? -1 : 1
  * anybody is chasing.
  */
 const receivable = (i: Invoice) => i.type !== 'credit_note'
+
+/**
+ * Where a charge stands on a given day.
+ *
+ * Overdue is a fact about the calendar, not about the charge, so it is
+ * worked out rather than stored. It used to be stored: a charge was
+ * written 'overdue' only if it was already late the moment it was raised,
+ * which an ordinary charge never is, and nothing moved it afterwards — so
+ * rent unpaid for six months still read 'pending', and every overdue
+ * figure, alert and filter in the product sat at zero.
+ *
+ * A credit note is never late. It is money owed the other way, and the
+ * notifications chase it as a refund, not as arrears.
+ */
+/**
+ * Where a unit stands on a given day, read off its agreements.
+ *
+ * Stored, the status was whatever the last agreement write happened to
+ * set: an upcoming renewal flipped an occupied unit to reserved while its
+ * tenant lived there, a check-out set it available with the renewal still
+ * to come, a historical stay recorded after the fact set it occupied for
+ * good, and setting it available by hand while somebody was in residence
+ * was simply believed. Now somebody living there makes it occupied, an
+ * agreement still to start makes it reserved, and otherwise it is free.
+ *
+ * Maintenance and inactive are left as set: those are the operator's
+ * decisions about the unit, not facts about who is in it.
+ */
+export function propertyStatusOn(
+  stored: PropertyStatus,
+  storedAvailableFrom: string | null,
+  agreements: Array<Pick<Booking, 'status' | 'arrivedOn' | 'departedOn' | 'end'>>,
+  today: string,
+): { status: PropertyStatus; availableFrom: string | null } {
+  if (stored === 'maintenance' || stored === 'inactive') {
+    return { status: stored, availableFrom: storedAvailableFrom }
+  }
+  const live = agreements.filter((b) => b.status !== 'cancelled' && !b.departedOn)
+  if (live.some((b) => b.arrivedOn)) return { status: 'occupied', availableFrom: null }
+  if (live.some((b) => !b.end || b.end > today)) return { status: 'reserved', availableFrom: null }
+  /* Free: since whoever last left, or since the date on record if that is
+     already past. A date in the future here belonged to an agreement that
+     has since been cancelled, and made the vacancy clock read ahead. */
+  const lastLeft = agreements.map((b) => b.departedOn).filter((d): d is string => !!d && d <= today).sort().pop()
+  const from = storedAvailableFrom && storedAvailableFrom <= today ? storedAvailableFrom : lastLeft ?? today
+  return { status: 'available', availableFrom: from }
+}
+
+export function invoiceStatusOn(
+  i: Pick<Invoice, 'type' | 'amount' | 'paidAmount' | 'issuedOn' | 'dueOn'>,
+  today: string,
+): InvoiceStatus {
+  if (i.paidAmount >= i.amount) return 'paid'
+  if (i.type === 'credit_note') return i.paidAmount > 0 ? 'partial' : 'pending'
+  if (i.dueOn < today) return 'overdue'
+  if (i.paidAmount > 0) return 'partial'
+  if (i.issuedOn > today) return 'upcoming'
+  return 'pending'
+}
 
 const sumBy = (invoices: Invoice[], cls: ChargeClass) =>
   invoices.filter((i) => chargeClass(i.type) === cls)
@@ -213,7 +272,7 @@ export function computeKpis(
   const upcoming = invoices.filter(
     (i) => receivable(i) && (i.status === 'upcoming' || i.status === 'pending') && daysBetween(today, i.dueOn) >= 0 && daysBetween(today, i.dueOn) <= 30,
   )
-  const overdue = invoices.filter((i) => receivable(i) && (i.status === 'overdue' || i.status === 'partial'))
+  const overdue = invoices.filter((i) => receivable(i) && i.status === 'overdue')
 
   /* Collection is a ratio of money, not of documents, so a credit note
      belongs on both sides of it: it reduces what was billed, and once
@@ -294,7 +353,7 @@ export function ageingBuckets(invoices: Invoice[]) {
     { label: '60+ days', lo: 61, hi: 100000, amount: 0, count: 0 },
   ]
   invoices
-    .filter((i) => receivable(i) && (i.status === 'overdue' || i.status === 'partial'))
+    .filter((i) => receivable(i) && i.status === 'overdue')
     .forEach((i) => {
       const late = Math.abs(daysBetween(today, i.dueOn))
       const b = buckets.find((x) => late >= x.lo && late <= x.hi)

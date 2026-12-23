@@ -15,4 +15,10 @@ export const EXPECTED_MIGRATIONS: ReadonlyArray<{ tag: string; hash: string }> =
   { tag: '0010_signup', hash: '22774247b29109bcea580528a19247d67bd31a433bac94e13e6bd06cc11dd394' },
   { tag: '0011_settlement', hash: 'e4821b8f24bf4ed2a4f1326ba9565d8535fb773e52110b2f18de2329f50a9bcc' },
   { tag: '0012_numbering_per_workspace', hash: 'd22e72910b3fb0f892849b3b72452a0d198e6b3c61bbb997004f9eff17508dd4' },
+  { tag: '0013_portal_lifecycle', hash: 'f4c346629b152ab4d3623077b21a83efb4e825e0c6b0abbf6c5727c36ffd4705' },
+  { tag: '0014_managers_can_create', hash: '4ad85a020f0fc082d69a8a8a6d113d88d5c0a9a31946a5540f8dd6acceb31102' },
+  { tag: '0015_super_admin_flag', hash: '83983e48d8424fe982f44a4884ae6e91762a44c1a3502a700e11bd47e4330e28' },
+  { tag: '0016_owner_ceiling', hash: '6c880c8006b8d1872213db38cb788e9beff7439e42d001bc4e4c8e1efcf7442c' },
+  { tag: '0017_recurring_rent', hash: 'f2b325ba3f2b57f600ae7cf3d0f0f63f34630ad6854d6332f44760a3c6dd5dd7' },
+  { tag: '0018_one_tenancy_per_unit', hash: 'f5bb49a3cc33122a666c03bffe2d40eba20114de6433f615438fe32e465d72ea' },
 ]

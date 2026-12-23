@@ -17,19 +17,20 @@ import cors from 'cors'
 import express, { type NextFunction, type Request, type Response } from 'express'
 import { and, eq, sql } from 'drizzle-orm'
 import { connect, type Db } from './db/client.js'
-import { organizationMembers, organizations, profiles, properties, subscriptions } from './db/schema.js'
+import { clients, identities, organizationMembers, organizations, profiles, properties, subscriptions } from './db/schema.js'
 import { readPortfolio } from './db/read.js'
 import { missingMigrations } from './db/applied.js'
 import { classify, explain, rootCause } from './db/fault.js'
 import {
-  Conflict, NotFound, addBooking, addClient, addMaintenance, addMember, addNote,
+  BadInput, Conflict, NotFound, raiseDueRent, addBooking, addClient, addMaintenance, addMember, addNote,
   addProperty, checkIn, checkOut, deleteBooking, deleteClient, deleteMember, deleteProperty,
   grantPortalAccess, recordPayment, revokePortalAccess, sendReminder,
   reassignMaintenance, setMaintenanceStatus, setPropertyStatus, updateBooking, updateClient,
   updateMember,
   updateProperty, updateReminders, type Workspace,
 } from './mutations.js'
-import type { Booking, Client, Invoice, Property, TeamMember } from '../src/lib/types.js'
+import type { Booking, Client, Invoice, PaymentMethod, Property, TeamMember } from '../src/lib/types.js'
+import { PAYMENT_METHODS } from '../src/lib/types.js'
 import { ALL_PERMISSIONS, type Permission } from '../src/lib/rbac.js'
 import {
   Forbidden, LastWayIn, NotLinked, OAUTH_COOKIE, MIN_PASSWORD,
@@ -41,13 +42,14 @@ import {
   setPassword, setSessionCookie, unlinkIdentity, verifyPassword, type Authed, type Viewer,
 } from './auth.js'
 import { DEFAULT_TIMEZONE } from '../src/lib/defaults.js'
+import { dayIn } from '../src/lib/dates.js'
 import { scoped } from './scope.js'
 import {
   BadInvitation, NoSubscription, SeatLimit, SignupRefused, TooManySignups,
   assertSignupAllowed, createWorkspace, defaultOrganization, signUp,
   BadPermission, acceptInvitation, invitationByToken, inviteMember, membershipsFor,
   openInvitations, permissionMatrix, resetPermissions, revokeInvitation, seatUsage,
-  setRolePermission,
+  setRolePermission, subscriptionOpen,
 } from './workspace.js'
 import { SsoError, configuredProviders } from './oidc.js'
 
@@ -124,6 +126,23 @@ export function createApp(db: Db, driver: string) {
       name: viewer.profile.name,
       timezone: viewer.timezone,
     }
+    /* A lapsed subscription leaves the workspace readable and stops it
+       changing. The trial banner always promised exactly that —
+       "everything you have is still here and still readable" — but
+       nothing enforced it: twenty days past the end of a trial, every
+       read and every write still went through. Reading stays open on
+       purpose: somebody's records are never held back from them. */
+    if (req.method !== 'GET') {
+      const [sub] = await db.select({ status: subscriptions.status, trialEndsAt: subscriptions.trialEndsAt })
+        .from(subscriptions).where(eq(subscriptions.organizationId, membership.organizationId))
+      if (!sub || !subscriptionOpen(sub, dayIn(viewer.timezone))) {
+        throw new NoSubscription(sub?.status === 'trialing'
+          ? 'Your free trial has ended. Everything is still here to read; choose a plan to make changes again.'
+          : sub?.status === 'past_due'
+            ? 'This workspace has an unpaid invoice, so it is read-only until that is settled.'
+            : 'This workspace has no active subscription, so it is read-only.')
+      }
+    }
     return scoped(
       db,
       { profileId: viewer.profile.id, organizationId: membership.organizationId },
@@ -137,7 +156,32 @@ export function createApp(db: Db, driver: string) {
    * receive them and then merely have them hidden.
    */
   const withPortfolio = (tx: Db, w: Workspace, res: Response, req: Authed) =>
-    readPortfolio(tx, w.organizationId).then((portfolio) => res.json(visibleTo(portfolio, req)))
+    readPortfolio(tx, w.organizationId, dayIn(w.timezone)).then((portfolio) => res.json(visibleTo(portfolio, req)))
+
+  /* Channels that carry correspondence with the client. Everything else
+     is the staff's own workflow log — 'note' covers internal notes, the
+     payment-reminder flags and the arrival and departure lines. */
+  const TENANT_CHANNELS = new Set(['email', 'call', 'sms', 'portal'])
+
+  /**
+   * One person's own record, as that person may see it.
+   *
+   * Row isolation already narrows a tenant to their own client row, and
+   * that part is right: the row really is theirs. The columns are not.
+   * `notes` and the 'note' thread are what staff write *about* somebody,
+   * and the interface promises staff those stay internal — so they are
+   * withheld here, where the promise can be kept, rather than left to
+   * whatever the browser chooses to render.
+   */
+  const asTenantSees = (portfolio: Awaited<ReturnType<typeof readPortfolio>>) => ({
+    ...portfolio,
+    clients: portfolio.clients.map((client: Client) => ({
+      ...client,
+      notes: '',
+      communications: client.communications
+        .filter((entry) => TENANT_CHANNELS.has(entry.channel)),
+    })),
+  })
 
   const visibleTo = (portfolio: Awaited<ReturnType<typeof readPortfolio>>, req: Authed) => {
     /* This workspace's matrix, carried on the request — not the defaults
@@ -145,10 +189,18 @@ export function createApp(db: Db, driver: string) {
        a module-level can() here would give an owner who granted their
        staff the books the same answer as one who did not. */
     const viewer = req.viewer
+    let out = portfolio
+    if (viewer?.membership?.role === 'tenant') out = asTenantSees(out)
     if (viewer?.membership && !viewer.permissions.has('view:payments')) {
-      return { ...portfolio, invoices: [] }
+      /* The charges are withheld, and so is the total made from them —
+         otherwise the figure says what the hidden ledger adds up to. */
+      out = {
+        ...out,
+        invoices: [],
+        clients: out.clients.map((client: Client) => ({ ...client, lifetimeValue: 0 })),
+      }
     }
-    return portfolio
+    return out
   }
 
   /* Reports whether the schema is actually there, not just whether the
@@ -370,9 +422,19 @@ export function createApp(db: Db, driver: string) {
     const password = String(req.body?.password ?? '')
     const profile = await findByEmail(db, email)
 
-    /* One message for every failure. Saying "no such account" tells an
-       attacker which addresses are worth attacking. */
-    const refuse = () => { throw new Unauthorized('That email and password do not match an account.') }
+    /* One message for every failure, the lockout included. Saying "no such
+       account" tells an attacker which addresses are worth attacking — and
+       so did "too many attempts", which only an address with an account
+       could ever earn: eight wrong guesses were enough to find out. The
+       lockout still holds; it just does not announce itself. The sentence
+       says it might be in force, so somebody locked out is not left
+       retyping a password that is right. */
+    const refuse = () => {
+      throw new Unauthorized(
+        'That email and password do not match an account. After several wrong attempts an '
+        + 'account is locked for a few minutes.',
+      )
+    }
 
     if (!profile || !profile.passwordHash) {
       // Spend comparable time either way so absence is not timeable.
@@ -380,9 +442,11 @@ export function createApp(db: Db, driver: string) {
       refuse()
       return
     }
-    const minutes = lockedFor(profile)
-    if (minutes > 0) {
-      throw new Unauthorized(`Too many attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`)
+    if (lockedFor(profile) > 0) {
+      // And a locked account costs the same as a wrong password.
+      await equaliseTiming(password)
+      refuse()
+      return
     }
     if (!await verifyPassword(password, profile.passwordHash)) {
       await recordFailure(db, profile.id, profile.failedAttempts)
@@ -448,19 +512,72 @@ export function createApp(db: Db, driver: string) {
 
     const invitation = await invitationByToken(db, token)
     const existing = await findByEmail(db, invitation.email)
+    const viewer = req.viewer
+
+    /* Signed in as somebody else, accepting would sign them out of their
+       own account and into a different one without saying so. */
+    if (viewer && viewer.profile.email.toLowerCase() !== invitation.email.toLowerCase()) {
+      throw new BadInvitation(
+        `This invitation is for ${invitation.email}, and you are signed in as `
+        + `${viewer.profile.email}. Sign out, then open the link again.`,
+      )
+    }
+
+    /* Altier has no mail server, so the link is handed to whoever sent the
+       invitation to pass on. Holding it proves somebody gave it to you —
+       not that the address is yours. It may create a new account; it may
+       never stand in for proof of an existing one. It used to: for an
+       address with a password, accepting asked for none and signed the
+       holder in as that person; for one without, it let the holder choose
+       the password, and with it every workspace that account belonged to. */
     let hash: string | undefined
-    if (password) {
+    let claimShell = false
+    if (!existing) {
+      if (!password) throw new BadRequest('Choose a password to finish setting up your account.')
       const problem = rejectPassword(password, { name, email: invitation.email })
       if (problem) throw new BadRequest(problem)
       hash = await hashPassword(password)
-    } else if (!existing?.passwordHash) {
-      throw new BadRequest('Choose a password to finish setting up your account.')
+    } else if (viewer?.profile.id !== existing.id) {
+      if (existing.passwordHash) {
+        const minutes = lockedFor(existing)
+        if (minutes > 0) {
+          throw new Unauthorized(`Too many attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`)
+        }
+        if (!password || !await verifyPassword(password, existing.passwordHash)) {
+          if (password) await recordFailure(db, existing.id, existing.failedAttempts)
+          throw new Unauthorized(
+            `${invitation.email} already has an Altier account. Sign in to it, or enter its `
+            + 'password here, to accept.',
+          )
+        }
+        await clearFailures(db, existing.id)
+      } else {
+        /* An account with no password is still somebody's if it can be
+           reached another way — a Google sign-in, or a seat elsewhere that
+           an owner will give a password to. Only one that is truly empty
+           can be finished off from a link. */
+        const [linked] = await db.select({ n: sql<number>`count(*)::int` }).from(identities)
+          .where(eq(identities.profileId, existing.id))
+        const [seated] = await db.select({ n: sql<number>`count(*)::int` }).from(organizationMembers)
+          .where(eq(organizationMembers.profileId, existing.id))
+        if ((linked?.n ?? 0) > 0 || (seated?.n ?? 0) > 0) {
+          throw new Unauthorized(
+            `${invitation.email} already has an Altier account. Sign in to it to accept.`,
+          )
+        }
+        if (!password) throw new BadRequest('Choose a password to finish setting up your account.')
+        const problem = rejectPassword(password, { name, email: invitation.email })
+        if (problem) throw new BadRequest(problem)
+        hash = await hashPassword(password)
+        claimShell = true
+      }
     }
 
     const { profileId, organizationId } = await acceptInvitation(db, token, {
       name,
       passwordHash: hash ?? null,
-      profileId: req.viewer?.profile.id,
+      profileId: viewer?.profile.id,
+      claimShell,
     })
 
     const { token: session, expiresAt } = await createSession(db, profileId, organizationId, req.get('user-agent'))
@@ -619,6 +736,34 @@ export function createApp(db: Db, driver: string) {
     res.json({ identities: await identitiesFor(db, profile.id) })
   }))
 
+  /**
+   * Your own details: name and phone on the account, and the job title
+   * you hold in this workspace. The Settings form used to collect these and
+   * then only show "Profile saved" — no request was ever made.
+   *
+   * Email is not here on purpose. It is the sign-in, and with no mail
+   * server there is no way to check a new address belongs to whoever typed
+   * it; changing it unverified would be a way to move an account.
+   */
+  app.put('/api/auth/profile', route(async (req: Authed, res) => {
+    const viewer = requireViewer(req)
+    const name = String(req.body?.name ?? '').trim()
+    const phone = String(req.body?.phone ?? '').trim()
+    const title = String(req.body?.title ?? '').trim()
+    if (name.length < 2 || name.length > 120) throw new BadRequest('A name is between 2 and 120 characters.')
+    if (phone.length > 40) throw new BadRequest('A phone number is at most 40 characters.')
+    if (title.length > 80) throw new BadRequest('A job title is at most 80 characters.')
+
+    await db.update(profiles).set({ name, phone }).where(eq(profiles.id, viewer.profile.id))
+    if (viewer.membership && viewer.membership.role !== 'tenant') {
+      await db.update(organizationMembers).set({ title })
+        .where(eq(organizationMembers.id, viewer.membership.id))
+    }
+    res.json({
+      member: publicMember(await readViewer(viewer.profile.id, viewer.membership?.organizationId ?? null)),
+    })
+  }))
+
   /** Changing your own password. Requires the current one, and signs out
    *  every other session — a change is usually a response to a worry. */
   app.put('/api/auth/password', route(async (req: Authed, res) => {
@@ -654,6 +799,9 @@ export function createApp(db: Db, driver: string) {
    */
   app.put('/api/team/:id/password', requirePermission('manage:team'),
     inWorkspace(async (tx, w, req, res) => {
+      /* Setting somebody's password is signing in as them. Its own
+         comment always said this was an owner's to do. */
+      ownerOnly(req, "set a colleague's password")
       const id = param(req, 'id')
       const password = String(req.body?.password ?? '')
       const [member] = await tx.select({
@@ -696,12 +844,45 @@ export function createApp(db: Db, driver: string) {
       return withPortfolio(tx, w, res, req)
     }))
 
-  app.get('/api/portfolio', requirePermission('view:dashboard'),
+  /* Rent that has come due is raised before the portfolio is read, so
+     what the page shows is what is owed today. */
+  const catchUpRent = (req: Request, _res: Response, next: NextFunction) => {
+    const viewer = (req as Authed).viewer
+    if (!viewer?.membership) { next(); return }
+    raiseDueRent(db, viewer.membership.organizationId, dayIn(viewer.timezone))
+      .then(() => next(), next)
+  }
+
+  app.get('/api/portfolio', requirePermission('view:dashboard'), catchUpRent,
     inWorkspace((tx, w, req, res) => withPortfolio(tx, w, res, req)))
 
+  /* An amount, a method and a date may be given; each falls back to what
+     the one-press "Record payment" in the ledger has always meant —
+     settle the rest of it, today, however it was last paid. Only the
+     figures are read from the body; what the charge is worth is the
+     ledger's business. */
   app.post('/api/invoices/:id/payment', requirePermission('edit:payments'),
     inWorkspace(async (tx, w, req, res) => {
-      await recordPayment(tx, w, param(req, 'id'))
+      const body = (req.body ?? {}) as Record<string, unknown>
+      const amount = body.amount === undefined || body.amount === null
+        ? undefined
+        : Number(body.amount)
+      if (amount !== undefined && !Number.isFinite(amount)) {
+        throw new BadRequest('A payment amount has to be a number.')
+      }
+      const method = body.method === undefined || body.method === null
+        ? undefined
+        : String(body.method)
+      if (method !== undefined && !PAYMENT_METHODS.includes(method as PaymentMethod)) {
+        throw new BadRequest(`A payment method has to be one of ${PAYMENT_METHODS.join(', ')}.`)
+      }
+      await recordPayment(tx, w, param(req, 'id'), {
+        amount,
+        method: method as PaymentMethod | undefined,
+        paidOn: body.paidOn === undefined || body.paidOn === null
+          ? undefined
+          : String(body.paidOn),
+      })
       return withPortfolio(tx, w, res, req)
     }))
 
@@ -713,7 +894,11 @@ export function createApp(db: Db, driver: string) {
 
   app.patch('/api/properties/:id/status', requirePermission('edit:properties'),
     inWorkspace(async (tx, w, req, res) => {
-      await setPropertyStatus(tx, w, param(req, 'id'), req.body?.status)
+      const status = req.body?.status
+      if (typeof status !== 'string' || !status) {
+        throw new BadRequest('Say which status to set.')
+      }
+      await setPropertyStatus(tx, w, param(req, 'id'), status as Property['status'])
       return withPortfolio(tx, w, res, req)
     }))
 
@@ -749,6 +934,11 @@ export function createApp(db: Db, driver: string) {
 
   app.post('/api/clients/:id/notes', requirePermission('edit:clients'),
     inWorkspace(async (tx, w, req, res) => {
+      /* A string, not whatever coerces to one: an object used to be
+         saved as "[object Object]". */
+      if (req.body?.text !== undefined && typeof req.body.text !== 'string') {
+        throw new BadRequest('A note has to be text.')
+      }
       const text = String(req.body?.text ?? '').trim()
       if (!text) return res.status(400).json({ error: 'A note cannot be empty.' })
       await addNote(tx, w, param(req, 'id'), text)
@@ -871,7 +1061,7 @@ export function createApp(db: Db, driver: string) {
          the adjustment is worth. That is worked out from the ledger. */
       const settle = req.body?.settle !== false
       const settled = await checkOut(tx, w, param(req, 'id'), on, settle)
-      const portfolio = await readPortfolio(tx, w.organizationId)
+      const portfolio = await readPortfolio(tx, w.organizationId, dayIn(w.timezone))
       res.json({ ...visibleTo(portfolio, req), settled })
       return undefined
     }))
@@ -905,10 +1095,32 @@ export function createApp(db: Db, driver: string) {
       return withPortfolio(tx, w, res, req)
     }))
 
+  /* -------------------------- the owner's ceiling -------------------- *
+   * "Manage team" can be ticked for a manager, so a manager can add and
+   * edit staff. It used to hand over everything else with it: a manager
+   * holding it could reset the owner's password and lock them out, create
+   * a new owner, promote themselves to one, and grant their own role any
+   * permission. Delegating team management is not the same as delegating
+   * ownership, so these stay with owners whatever the matrix says.
+   * ------------------------------------------------------------------- */
+  const ownerOnly = (req: Authed, what: string) => {
+    if (requireViewer(req).membership?.role !== 'owner') {
+      throw new Forbidden(`Only an owner can ${what}.`)
+    }
+  }
+
+  const roleOf = async (tx: Db, w: Workspace, id: string) => {
+    const [row] = await tx.select({ role: organizationMembers.role })
+      .from(organizationMembers)
+      .where(and(eq(organizationMembers.id, id), eq(organizationMembers.organizationId, w.organizationId)))
+    return row?.role ?? null
+  }
+
   app.post('/api/team', requirePermission('manage:team'),
     inWorkspace(async (tx, w, req, res) => {
       const body = req.body as TeamMember & { password?: string }
       requireShape(body, ['id', 'name', 'role', 'title', 'email'], 'team member')
+      if (body.role === 'owner') ownerOnly(req, 'add an owner')
 
       let hash: string | undefined
       if (body.password) {
@@ -924,12 +1136,19 @@ export function createApp(db: Db, driver: string) {
     inWorkspace(async (tx, w, req, res) => {
       const body = req.body as TeamMember
       requireShape(body, ['name', 'role', 'title'], 'team member')
-      await updateMember(tx, w, param(req, 'id'), body)
+      const id = param(req, 'id')
+      const current = await roleOf(tx, w, id)
+      if (current === 'owner' || body.role === 'owner') ownerOnly(req, 'change an owner')
+      if (id === requireViewer(req).membership?.id && current !== body.role) {
+        ownerOnly(req, 'change their own role')
+      }
+      await updateMember(tx, w, id, body)
       return withPortfolio(tx, w, res, req)
     }))
 
   app.delete('/api/team/:id', requirePermission('manage:team'),
     inWorkspace(async (tx, w, req, res) => {
+      if (await roleOf(tx, w, param(req, 'id')) === 'owner') ownerOnly(req, 'remove an owner')
       await deleteMember(tx, w, param(req, 'id'))
       return withPortfolio(tx, w, res, req)
     }))
@@ -969,6 +1188,7 @@ export function createApp(db: Db, driver: string) {
       const viewer = requireViewer(req)
       const body = req.body as { email?: string; role?: string; title?: string; propertyIds?: string[] }
       requireShape(body, ['email', 'role'], 'invitation')
+      if (body.role === 'owner') ownerOnly(req, 'invite an owner')
 
       const invitation = await inviteMember(tx, w.organizationId, viewer.profile.id, {
         email: String(body.email),
@@ -1012,6 +1232,7 @@ export function createApp(db: Db, driver: string) {
 
   app.put('/api/permissions', requirePermission('manage:team'),
     inWorkspace(async (tx, w, req, res) => {
+      ownerOnly(req, 'change what each role reaches')
       const role = String(req.body?.role ?? '') as TeamMember['role']
       const permission = String(req.body?.permission ?? '') as Permission
       const allowed = req.body?.allowed === true
@@ -1022,6 +1243,7 @@ export function createApp(db: Db, driver: string) {
 
   app.delete('/api/permissions', requirePermission('manage:team'),
     inWorkspace(async (tx, w, req, res) => {
+      ownerOnly(req, 'change what each role reaches')
       const role = String(req.query?.role ?? '') as TeamMember['role']
       await resetPermissions(tx, w.organizationId, role || undefined)
       return withPortfolio(tx, w, res, req)
@@ -1069,6 +1291,10 @@ export function createApp(db: Db, driver: string) {
     })
       .from(organizationMembers)
       .innerJoin(profiles, eq(profiles.id, organizationMembers.profileId))
+      /* Through the client record, which the row policies narrow to the
+         clients this person may see. Without it a manager with one unit
+         received the portal email of every tenant in the workspace. */
+      .innerJoin(clients, eq(clients.id, organizationMembers.clientId))
       .where(and(
         eq(organizationMembers.organizationId, w.organizationId),
         eq(organizationMembers.role, 'tenant'),
@@ -1149,7 +1375,7 @@ export function createApp(db: Db, driver: string) {
     }
     // A refusal the caller can act on: the request was well formed, the
     // state of the portfolio is what stands in the way.
-    if (err instanceof BadPermission) {
+    if (err instanceof BadInput || err instanceof BadPermission) {
       res.status(400).json({ error: err.message })
       return
     }
@@ -1184,14 +1410,90 @@ export function createApp(db: Db, driver: string) {
     }
     const violation = chain.find((m) => /violates .*constraint/i.test(m))
     console.error(err)
-    if (violation) {
-      res.status(422).json({ error: violation })
+    /* A row-level policy saying no is a refusal, not a fault. It used to
+       fall through to the 500 below and arrive with the statement and its
+       parameters attached. The database's own words name tables and
+       policies a customer has no business seeing, so the message is ours. */
+    const refused = chain.some((m) => /row-level security|insufficient_privilege|permission denied/i.test(m))
+      || (err as { cause?: { code?: string } }).cause?.code === '42501'
+    if (refused) {
+      res.status(403).json({ error: 'Your role does not allow this.' })
       return
     }
-    res.status(500).json({ error: err.message })
+    /* Everything below used to answer with the database's own words —
+       "duplicate key value violates unique constraint clients_pkey", or,
+       for anything unforeseen, the full statement with its parameters,
+       which on one route included a password hash. Those are for the log,
+       which still gets every one of them above. A person gets a sentence. */
+    const pg = driverError(err)
+    if (violation || pg?.code?.startsWith('23')) {
+      res.status(422).json({ error: constraintMessage(pg) })
+      return
+    }
+    const malformed = pg?.code ? MALFORMED[pg.code] : undefined
+    if (malformed) {
+      res.status(400).json({ error: malformed })
+      return
+    }
+    /* The body parser marks its own failures with a status — a body that
+       is not JSON, or one too large to read — and they are the caller's
+       doing, not ours. They used to be answered as 500s. */
+    const status = (err as { status?: number; statusCode?: number }).status
+      ?? (err as { statusCode?: number }).statusCode
+    if (status && status >= 400 && status < 500) {
+      res.status(status).json({
+        error: status === 413 ? 'That request is too large.'
+          : (err as { type?: string }).type === 'entity.parse.failed'
+            ? 'That request body is not valid JSON.'
+            : 'That request could not be read.',
+      })
+      return
+    }
+    res.status(500).json({ error: 'Something went wrong on our side. It has been logged.' })
   })
 
   return app
+}
+
+
+/* -------------------------- database refusals ----------------------- */
+
+interface DriverError { code?: string; constraint?: string; column?: string; table?: string }
+
+/** The driver's own error, wherever Drizzle has wrapped it. */
+function driverError(err: unknown): DriverError | undefined {
+  let node = err as (DriverError & { cause?: unknown }) | undefined
+  for (let depth = 0; node && depth < 6; depth += 1) {
+    if (typeof node.code === 'string' && /^[0-9A-Z]{5}$/.test(node.code)) return node
+    node = node.cause as (DriverError & { cause?: unknown }) | undefined
+  }
+  return undefined
+}
+
+/** Values the database could not take at all, by SQLSTATE. */
+const MALFORMED: Record<string, string> = {
+  '22P02': 'A value is not one this field accepts.',
+  '22007': 'A date is not a real calendar date.',
+  '22008': 'A date is not a real calendar date.',
+  '22003': 'A number is too large for this field.',
+  '22021': 'Some text contains a character that cannot be stored.',
+  '22P05': 'Some text contains a character that cannot be stored.',
+  '22001': 'Some text is too long for this field.',
+}
+
+/** A field name a person would recognise, from a column name. */
+const fieldName = (column?: string) => (column ?? 'a field').replace(/_/g, ' ')
+
+/** What a refused constraint means, without naming tables or constraints. */
+function constraintMessage(pg?: DriverError): string {
+  switch (pg?.code) {
+    case '23505': return 'That already exists — something else is using the same identifier or number.'
+    case '23502': return `Something required is missing: ${fieldName(pg.column)}.`
+    case '23503': return 'That refers to something that does not exist, or that other records still depend on.'
+    case '23514': return 'A value is outside what is allowed for it.'
+    case '23P01': return 'That overlaps with something already recorded.'
+    default: return 'That change was refused because it would leave the records inconsistent.'
+  }
 }
 
 /** Opens the database and builds the app around it. */

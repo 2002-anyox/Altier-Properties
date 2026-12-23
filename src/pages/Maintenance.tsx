@@ -9,13 +9,17 @@ import {
   Button, Card, Chip, Drawer, EmptyState, Field, Input, MAINTENANCE_STATUS_META, MaintenanceChip,
   Modal, NumberInput, PRIORITY_META, PriorityChip, SearchInput, SegmentedControl, Select, Textarea, cx,
 } from '../components/ui'
-import { acceptable } from '../lib/numeric.js'
+import { acceptable, readNumber } from '../lib/numeric.js'
 import { currentMember, useStore } from '../lib/store.js'
 import { can, roleLabel } from '../lib/rbac.js'
 import { TODAY, dayOffset, daysBetween, iso } from '../lib/dates.js'
 import { mediumDate, money, relativeDay, shortDate } from '../lib/format.js'
 import { itemVariants, listVariants } from '../lib/motion.js'
-import type { MaintenancePriority, MaintenanceRequest, MaintenanceStatus } from '../lib/types.js'
+import type {
+  MaintenanceCategory, MaintenancePriority, MaintenanceRequest, MaintenanceStatus,
+} from '../lib/types.js'
+import { MAINTENANCE_CATEGORIES } from '../lib/types.js'
+import { MAINTENANCE_CATEGORY_LABEL, TRADE_FOR } from '../lib/labels.js'
 
 const COLUMNS: MaintenanceStatus[] = ['reported', 'scheduled', 'in_progress', 'awaiting_parts', 'completed']
 
@@ -36,6 +40,7 @@ export default function Maintenance() {
     title: '',
     propertyId: state.properties[0]?.id ?? '',
     priority: 'medium' as MaintenancePriority,
+    category: 'plumbing' as MaintenanceCategory,
     description: '',
     vendor: '',
     dueOn: dayOffset(7),
@@ -63,19 +68,25 @@ export default function Maintenance() {
   const committed = openJobs.reduce((a, m) => a + m.estimatedCost, 0)
 
   const createRequest = () => {
-    if (!draft.title.trim()) return
+    if (!draft.title.trim() || !draft.propertyId) return
     const id = `m-new-${Date.now()}`
+    /* One past the highest reference on the board, as the server numbers
+       it — counting the list fell behind as soon as a job was deleted. */
+    const top = state.maintenance.reduce((best, m) => {
+      const n = Number(m.reference.replace(/\D/g, ''))
+      return Number.isFinite(n) && n > best ? n : best
+    }, 3399)
     const request: MaintenanceRequest = {
       id,
-      reference: `MNT-${3400 + state.maintenance.length}`,
+      reference: `MNT-${top + 1}`,
       propertyId: draft.propertyId,
       title: draft.title.trim(),
       description: draft.description.trim() || 'Logged from the maintenance board.',
-      category: 'structural',
+      category: draft.category,
       priority: draft.priority,
       status: 'reported',
       vendor: draft.vendor,
-      trade: 'Building',
+      trade: TRADE_FOR[draft.category],
       assigneeId: draft.assigneeId,
       reportedBy: currentMember(state).name,
       reportedOn: iso(TODAY),
@@ -390,8 +401,10 @@ export default function Maintenance() {
               variant="primary"
               onClick={() => {
                 if (!closing) return
-                const trimmed = finalCost.trim()
-                const cost = trimmed === '' ? null : Math.max(0, Math.round(Number(trimmed)))
+                /* Read as money, so a figure typed with its separators —
+                   2,500,000 — is the figure and not NaN. */
+                const typed = readNumber(finalCost, true)
+                const cost = typed === null ? null : Math.max(0, typed)
                 dispatch({
                   type: 'set-maintenance-status',
                   id: closing.id,
@@ -425,18 +438,20 @@ export default function Maintenance() {
               id="job-final" type="text" inputMode="decimal" autoFocus
               className="tnum"
               value={finalCost}
-              onChange={(e) => { if (acceptable(e.target.value)) setFinalCost(e.target.value) }}
+              onChange={(e) => { if (acceptable(e.target.value, true)) setFinalCost(e.target.value) }}
               placeholder={closing ? String(closing.estimatedCost || '') : ''}
             />
           </Field>
           {closing && closing.estimatedCost > 0 && (
             <p className="rounded-xl border border-line bg-surface-inset/50 px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-secondary">
               Estimated at {money(closing.estimatedCost)}.
-              {finalCost.trim() !== '' && Number(finalCost) > closing.estimatedCost
-                ? ` That is ${money(Number(finalCost) - closing.estimatedCost)} over.`
-                : finalCost.trim() !== '' && Number(finalCost) < closing.estimatedCost
-                  ? ` That is ${money(closing.estimatedCost - Number(finalCost))} under.`
-                  : ''}
+              {(() => {
+                const typed = readNumber(finalCost, true)
+                if (typed === null) return ''
+                if (typed > closing.estimatedCost) return ` That is ${money(typed - closing.estimatedCost)} over.`
+                if (typed < closing.estimatedCost) return ` That is ${money(closing.estimatedCost - typed)} under.`
+                return ''
+              })()}
             </p>
           )}
         </div>
@@ -450,7 +465,7 @@ export default function Maintenance() {
         footer={
           <>
             <Button variant="secondary" onClick={() => setCreating(false)}>Cancel</Button>
-            <Button variant="primary" onClick={createRequest} disabled={!draft.title.trim()}>Create job</Button>
+            <Button variant="primary" onClick={createRequest} disabled={!draft.title.trim() || !draft.propertyId}>Create job</Button>
           </>
         }
       >
@@ -462,6 +477,17 @@ export default function Maintenance() {
             <Field label="Property" id="job-prop">
               <Select id="job-prop" value={draft.propertyId} onChange={(e) => setDraft({ ...draft, propertyId: e.target.value })}>
                 {state.properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </Select>
+            </Field>
+            <Field label="Kind of job" id="job-category">
+              <Select
+                id="job-category"
+                value={draft.category}
+                onChange={(e) => setDraft({ ...draft, category: e.target.value as MaintenanceCategory })}
+              >
+                {MAINTENANCE_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>{MAINTENANCE_CATEGORY_LABEL[c]}</option>
+                ))}
               </Select>
             </Field>
             <Field label="Priority" id="job-priority">
@@ -481,7 +507,7 @@ export default function Maintenance() {
               hint="What you expect it to come to. It is what the board commits."
             >
               <NumberInput
-                id="job-estimate" min={0} step={10_000}
+                id="job-estimate" money min={0} step={10_000}
                 value={draft.estimatedCost}
                 onChange={(v) => setDraft({ ...draft, estimatedCost: v })}
               />

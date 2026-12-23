@@ -92,6 +92,48 @@
       "when": 1787900900000,
       "tag": "0012_numbering_per_workspace",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1787987300000,
+      "tag": "0013_portal_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1788073700000,
+      "tag": "0014_managers_can_create",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1788160100000,
+      "tag": "0015_super_admin_flag",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1788246500000,
+      "tag": "0016_owner_ceiling",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1788332900000,
+      "tag": "0017_recurring_rent",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1788419300000,
+      "tag": "0018_one_tenancy_per_unit",
+      "breakpoints": true
     }
   ]
 }

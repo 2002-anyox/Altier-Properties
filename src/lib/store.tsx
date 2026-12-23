@@ -125,6 +125,7 @@ type Action =
   | { type: 'signed-out' }
   | { type: 'setup-needed'; needed: boolean }
   | { type: 'account'; hasPassword: boolean; identities: Identity[] }
+  | { type: 'profile-saved'; member: SessionMember }
   | { type: 'workspaces'; workspace: Membership | null; workspaces: Membership[] }
   | { type: 'reset' }
 
@@ -505,6 +506,16 @@ function reducer(state: State, action: Action): State {
        one would leave nobody able to get in. */
     case 'account':
       return { ...state, hasPassword: action.hasPassword, identities: action.identities }
+    /* The server's answer to saving your own details, carried into both
+       places they are drawn from: the signed-in member and the team list. */
+    case 'profile-saved':
+      return {
+        ...state,
+        member: { ...state.member, ...action.member },
+        team: state.team.map((t) => (t.id === action.member.id
+          ? { ...t, name: action.member.name, title: action.member.title, phone: action.member.phone }
+          : t)),
+      }
     case 'workspaces':
       return { ...state, workspace: action.workspace, workspaces: action.workspaces }
     case 'reset':
@@ -821,6 +832,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           propertyId: r.propertyId, title: r.title, description: r.description,
           priority: r.priority, vendor: r.vendor, dueOn: r.dueOn,
           assigneeId: r.assigneeId || undefined,
+          /* Both used to stop here: the form collected them, the optimistic
+             row showed them, and the request left them out — so the
+             estimate committed on the board for under a second and then
+             fell back to nothing when the server's copy replaced it. */
+          estimatedCost: r.estimatedCost,
+          category: r.category,
         })
       }
       case 'add-property': return () => api.addProperty(action.property)
