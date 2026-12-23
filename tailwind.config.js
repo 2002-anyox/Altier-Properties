@@ -56,13 +56,14 @@ export default {
         },
       },
       fontFamily: {
-        display: ['Fraunces', 'Georgia', 'Times New Roman', 'serif'],
-        sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
+        display: ['Plus Jakarta Sans Variable', 'Plus Jakarta Sans', 'system-ui', 'sans-serif'],
+        sans: ['Inter Variable', 'Inter', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
       },
-      borderRadius: { xl: '0.875rem', '2xl': '1.125rem', '3xl': '1.5rem' },
+      /* 8px for controls, 12px for cards and dialogs, and nothing rounder. */
+      borderRadius: { lg: '0.375rem', xl: '0.5rem', '2xl': '0.75rem', '3xl': '0.75rem' },
       boxShadow: {
-        card: '0 1px 2px rgb(var(--c-shadow) / 0.05), 0 8px 24px -12px rgb(var(--c-shadow) / 0.18)',
-        lift: '0 2px 4px rgb(var(--c-shadow) / 0.06), 0 18px 40px -16px rgb(var(--c-shadow) / 0.28)',
+        card: '0 1px 2px rgb(var(--c-shadow) / 0.05), 0 4px 12px -8px rgb(var(--c-shadow) / 0.12)',
+        lift: '0 2px 4px rgb(var(--c-shadow) / 0.06), 0 16px 32px -16px rgb(var(--c-shadow) / 0.24)',
         rail: '0 24px 60px -24px rgb(var(--c-shadow) / 0.55)',
         inset: 'inset 0 1px 0 rgb(255 255 255 / 0.04)',
       },

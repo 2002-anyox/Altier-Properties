@@ -12,7 +12,7 @@ export const cx = clsx
 
 /* ------------------------------ Button ----------------------------- */
 type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: 'primary' | 'secondary' | 'ghost' | 'gold' | 'danger'
+  variant?: 'primary' | 'secondary' | 'ghost' | 'danger'
   size?: 'sm' | 'md' | 'lg'
   icon?: React.ReactNode
   trailing?: React.ReactNode
@@ -20,13 +20,12 @@ type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
 }
 
 const BUTTON_BASE =
-  'relative inline-flex items-center justify-center gap-2 font-medium rounded-xl transition-[background-color,color,box-shadow,transform] duration-200 ease-swift select-none disabled:opacity-45 disabled:pointer-events-none active:scale-[0.985] whitespace-nowrap'
+  'relative inline-flex items-center justify-center gap-2 font-semibold rounded-xl transition-[background-color,color,box-shadow,transform] duration-200 ease-swift select-none disabled:opacity-45 disabled:pointer-events-none active:scale-[0.985] whitespace-nowrap'
 
 const BUTTON_VARIANTS: Record<NonNullable<ButtonProps['variant']>, string> = {
   primary: 'bg-navy-900 text-[rgb(var(--c-text-onrail))] hover:bg-navy-800 shadow-card dark:bg-gold dark:text-navy-950 dark:hover:bg-gold-strong',
   secondary: 'bg-surface-card text-ink border border-line hover:border-line-strong hover:bg-surface-raised',
   ghost: 'text-ink-secondary hover:text-ink hover:bg-surface-inset',
-  gold: 'bg-gold text-white hover:bg-gold-strong shadow-card dark:text-navy-950',
   danger: 'bg-status-critical text-white hover:brightness-95',
 }
 

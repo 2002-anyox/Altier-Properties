@@ -136,7 +136,7 @@ export default function Properties() {
             className={cx(activeFilters > 0 && 'border-gold text-gold-text')}
           >
             Filters
-            {activeFilters > 0 && <span className="tnum ml-0.5 rounded-full bg-gold px-1.5 text-[11px] font-bold text-white">{activeFilters}</span>}
+            {activeFilters > 0 && <span className="tnum ml-0.5 rounded-full bg-gold px-1.5 text-[11px] font-bold text-navy-950">{activeFilters}</span>}
           </Button>
           <Select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} aria-label="Sort properties" className="w-auto min-w-[164px]">
             <option value="name">Sort: name</option>

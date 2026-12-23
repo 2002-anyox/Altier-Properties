@@ -149,18 +149,16 @@ function NoWorkspace() {
 
 function Waiting() {
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-surface px-6" role="status" aria-live="polite">
+    <div className="on-dark auth-ground flex min-h-[100dvh] items-center justify-center px-6" role="status" aria-live="polite">
       <motion.div
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
         className="flex flex-col items-center gap-5 text-center"
       >
-        <span className="rounded-2xl bg-surface-rail px-5 py-4 ring-1 ring-white/10">
-          <Wordmark />
-        </span>
+        <Wordmark />
         <p className="text-[13px] text-ink-muted">Loading your portfolio…</p>
-        <span className="h-[3px] w-40 overflow-hidden rounded-full bg-line" aria-hidden>
+        <span className="h-[3px] w-40 overflow-hidden rounded-full bg-white/15" aria-hidden>
           <motion.span
             className="block h-full w-1/3 rounded-full bg-gold"
             animate={{ x: ['-100%', '300%'] }}

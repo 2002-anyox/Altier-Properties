@@ -19,7 +19,7 @@ import { EASE } from '../lib/motion.js'
  * The front door
  *
  * Everything here is the app's own vocabulary: the same tokens, the same
- * radii, Fraunces over Inter, one gold accent used sparingly, and the
+ * radii, Plus Jakarta Sans over Inter, one gold accent used sparingly, and the
  * eight-pixel rise on the one easing curve. A landing page that looks
  * like a different product than the one behind it is a promise broken
  * before anybody has signed in.
@@ -274,7 +274,7 @@ export default function Landing() {
         className={cx(
           'fixed inset-x-0 top-0 z-50 transition-[background-color,box-shadow,border-color,backdrop-filter] duration-300 ease-premium',
           scrolled
-            ? 'border-b border-white/10 bg-navy-950/85 shadow-card backdrop-blur-md backdrop-saturate-150'
+            ? 'border-b border-white/10 bg-navy-950/95 shadow-card backdrop-blur-md backdrop-saturate-150'
             : 'border-b border-transparent bg-transparent',
         )}
       >
@@ -380,6 +380,7 @@ export default function Landing() {
             style={{ background: 'radial-gradient(60% 55% at 50% 0%, rgb(203 168 95 / 0.16), transparent 70%)' }}
             aria-hidden
           />
+          <div className="brand-grid pointer-events-none absolute inset-x-0 top-0 h-[620px]" aria-hidden />
           <div className="relative mx-auto w-full max-w-6xl px-5 sm:px-8">
             <motion.div
               initial={{ opacity: 0, y: 12 }}
@@ -387,7 +388,7 @@ export default function Landing() {
               transition={{ duration: 0.5, ease: EASE }}
               className="mx-auto max-w-3xl text-center"
             >
-              <span className="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/[0.06] px-3.5 py-1.5 text-[12px] font-medium text-[rgb(var(--c-text-onrail-muted))]">
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/[0.14] bg-white/[0.06] px-3.5 py-1.5 text-[12px] font-medium text-[rgb(var(--c-text-onrail-muted))]">
                 <span className="h-1.5 w-1.5 rounded-full bg-gold" aria-hidden />
                 Built for landlords, agencies and short-stay hosts
               </span>
@@ -424,7 +425,7 @@ export default function Landing() {
                 <a
                   href="#features"
                   onClick={scrollTo('features')}
-                  className="inline-flex h-12 w-full items-center justify-center rounded-xl border border-white/18 px-7 text-[15px] font-medium text-[rgb(var(--c-text-onrail))] transition-colors duration-200 hover:border-white/35 hover:bg-white/[0.06] sm:w-auto"
+                  className="inline-flex h-12 w-full items-center justify-center rounded-xl border border-white/25 px-7 text-[15px] font-medium text-[rgb(var(--c-text-onrail))] transition-colors duration-200 hover:border-white/35 hover:bg-white/[0.06] sm:w-auto"
                 >
                   Explore Features
                 </a>
@@ -442,7 +443,7 @@ export default function Landing() {
               transition={{ duration: 0.7, ease: EASE, delay: 0.15 }}
               className="relative mx-auto mt-14 max-w-5xl sm:mt-16"
             >
-              <div className="absolute -inset-x-6 -bottom-6 -top-3 rounded-[2rem] bg-white/[0.04] blur-xl" aria-hidden />
+              <div className="absolute -inset-x-6 -bottom-6 -top-3 rounded-2xl bg-white/[0.04] blur-xl" aria-hidden />
               <Frame label="Altier Properties: Dashboard" className="relative">
                 <DashboardPreview />
               </Frame>
@@ -454,8 +455,8 @@ export default function Landing() {
         <section id="product" tabIndex={-1} className="scroll-mt-24 border-b border-line bg-surface py-20 sm:py-28">
           <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
             <Reveal className="mx-auto max-w-2xl text-center">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-ink">Why it is worth it</p>
-              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[38px]">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.15em] text-gold-ink">Why it is worth it</p>
+              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[38px]">
                 What changes when everything is in one place.
               </h2>
               <p className="mt-4 text-[15px] leading-relaxed text-ink-secondary">
@@ -482,8 +483,8 @@ export default function Landing() {
         <section id="features" tabIndex={-1} className="scroll-mt-24 bg-surface py-20 sm:py-28">
           <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
             <Reveal className="max-w-2xl">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-ink">Everything in one place</p>
-              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[38px]">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.15em] text-gold-ink">Everything in one place</p>
+              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[38px]">
                 Everything the portfolio asks of you, in one place.
               </h2>
             </Reveal>
@@ -512,8 +513,8 @@ export default function Landing() {
           <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
             <div className="grid gap-12 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-16">
               <Reveal>
-                <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-ink">How it works</p>
-                <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[38px]">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.15em] text-gold-ink">How it works</p>
+                <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[38px]">
                   Set up in an afternoon.
                 </h2>
                 <p className="mt-4 max-w-md text-[15px] leading-relaxed text-ink-secondary">
@@ -552,8 +553,8 @@ export default function Landing() {
         <section className="bg-surface py-20 sm:py-28">
           <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
             <Reveal className="mx-auto max-w-2xl text-center">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-ink">A look inside</p>
-              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[38px]">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.15em] text-gold-ink">A look inside</p>
+              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[38px]">
                 The screens you will use every day.
               </h2>
             </Reveal>
@@ -632,8 +633,8 @@ export default function Landing() {
           <div className="relative mx-auto w-full max-w-6xl px-5 sm:px-8">
             <div className="grid items-center gap-12 lg:grid-cols-2 lg:gap-16">
               <Reveal>
-                <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-text">Your workspace</p>
-                <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.015em] text-[rgb(var(--c-text-onrail))] sm:text-[38px]">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.15em] text-gold-text">Your workspace</p>
+                <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.02em] text-[rgb(var(--c-text-onrail))] sm:text-[38px]">
                   Your data is isolated by the database itself.
                 </h2>
                 <p className="mt-5 text-[15px] leading-relaxed text-[rgb(var(--c-text-onrail-muted))]">
@@ -678,8 +679,8 @@ export default function Landing() {
         <section id="pricing" tabIndex={-1} className="scroll-mt-24 bg-surface py-20 sm:py-28">
           <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
             <Reveal className="mx-auto max-w-2xl text-center">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-ink">Pricing</p>
-              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[38px]">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.15em] text-gold-ink">Pricing</p>
+              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[38px]">
                 Plans by team size, not by property.
               </h2>
               <p className="mt-4 text-[15px] leading-relaxed text-ink-secondary">
@@ -731,8 +732,8 @@ export default function Landing() {
         <section id="faq" tabIndex={-1} className="scroll-mt-24 border-t border-line bg-surface py-20 sm:py-28">
           <div className="mx-auto w-full max-w-3xl px-5 sm:px-8">
             <Reveal className="text-center">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-ink">Questions</p>
-              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[38px]">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.15em] text-gold-ink">Questions</p>
+              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[38px]">
                 Before you start.
               </h2>
             </Reveal>
@@ -766,6 +767,12 @@ export default function Landing() {
             style={{ background: 'radial-gradient(55% 70% at 50% 110%, rgb(203 168 95 / 0.20), transparent 70%)' }}
             aria-hidden
           />
+          {/* The angled cut, ivory and gold. Hidden where there is no margin
+              for it, rather than run behind the words. */}
+          <div className="pointer-events-none absolute inset-y-0 right-0 hidden w-[180px] xl:block" aria-hidden>
+            <span className="brand-slant absolute -bottom-6 right-[92px] h-[46%] w-9 bg-[#E2DACC]" />
+            <span className="brand-slant absolute -bottom-6 right-[24px] h-[78%] w-9 bg-[#CBA85F]" />
+          </div>
           <Reveal className="relative mx-auto w-full max-w-3xl px-5 text-center sm:px-8">
             <h2 className="font-display text-[32px] font-semibold leading-[1.1] tracking-[-0.02em] text-[rgb(var(--c-text-onrail))] sm:text-[46px]">
               Bring every property into focus.

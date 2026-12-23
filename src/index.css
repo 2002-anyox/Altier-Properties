@@ -155,7 +155,7 @@
     overscroll-behavior-y: none;
   }
 
-  h1, h2, h3, h4 { @apply font-display; letter-spacing: -0.015em; }
+  h1, h2, h3, h4 { @apply font-display; letter-spacing: -0.02em; word-spacing: 0.08em; }
 
   /* Grid children default to min-width:auto, so one long email or property
      name can widen a whole track. Nothing here needs that behaviour — every
@@ -241,6 +241,29 @@
       radial-gradient(120% 60% at 50% -10%, rgb(203 168 95 / 0.14), transparent 60%),
       linear-gradient(180deg, rgb(var(--c-surface-rail)) 0%, rgb(var(--c-surface-rail)) 60%, rgb(var(--c-surface-rail) / 0.96) 100%);
   }
+
+  /* The ground behind sign-in, sign-up, invitations and loading. Navy in
+     both themes; the rail's own colour would be paler than the card on it
+     in the dark one. */
+  .auth-ground {
+    background:
+      radial-gradient(120% 60% at 50% -10%, rgb(203 168 95 / 0.14), transparent 60%),
+      #0f1620;
+  }
+
+  /* A faint engineering grid, for dark bands only. It fades out before it
+     reaches the words. */
+  .brand-grid {
+    background-image:
+      linear-gradient(rgb(255 255 255 / 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(255 255 255 / 0.05) 1px, transparent 1px);
+    background-size: 72px 72px;
+    -webkit-mask-image: linear-gradient(180deg, #000, transparent 85%);
+    mask-image: linear-gradient(180deg, #000, transparent 85%);
+  }
+
+  /* One angle everywhere: 15 degrees. */
+  .brand-slant { transform: skewX(-15deg); }
 
   .gold-rule {
     background: linear-gradient(90deg, transparent, rgb(var(--c-accent) / 0.55), transparent);

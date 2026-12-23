@@ -121,7 +121,7 @@ export function SsoButtons({
               disabled && 'cursor-not-allowed opacity-55',
               isGoogle
                 ? 'border border-line-strong bg-white text-[#1f1f1f] hover:bg-[#f8f9fa] dark:border-[#8e918f] dark:bg-[#131314] dark:text-[#e3e3e3] dark:hover:bg-[#1c1c1d]'
-                : 'h-11 rounded-xl border border-line bg-surface-inset text-ink hover:bg-surface-rail',
+                : 'h-11 rounded-xl border border-line bg-surface-inset text-ink hover:border-line-strong',
             )}
           >
             <Mark />

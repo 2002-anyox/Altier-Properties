@@ -88,7 +88,8 @@ at the route and on individual actions and figures. Switch role from the avatar 
 
 - **Palette** — deep charcoal-navy, warm ivory, muted gold, in a fully theme-aware token system.
   Both light and dark are first-class; the dark theme is a designed set of values, not an inversion.
-- **Typography** — Fraunces for display headings, Inter for the interface and all data. Large figures
+- **Typography** — Plus Jakarta Sans for headings, Inter for the interface and all data, both
+  served with the app. Large figures
   stay in the sans by design.
 - **Motion** — one easing curve throughout, page transitions that rise a few pixels, staggered list
   entrances, a shared-layout underline on tabs, and count-ups on figures. Everything short, and

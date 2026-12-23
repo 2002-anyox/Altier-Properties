@@ -66,7 +66,8 @@ export default function Join({ token }: { token: string }) {
   }
 
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-surface px-5 py-10">
+    <div className="on-dark auth-ground relative isolate flex min-h-[100dvh] items-center justify-center px-5 py-10">
+      <div className="brand-grid pointer-events-none absolute inset-0 -z-10" aria-hidden />
       <motion.div
         initial={{ opacity: 0, y: 14 }}
         animate={{ opacity: 1, y: 0 }}
@@ -74,12 +75,12 @@ export default function Join({ token }: { token: string }) {
         className="w-full max-w-[400px]"
       >
         <div className="mb-7 flex justify-center">
-          <span className="rounded-2xl bg-surface-rail px-5 py-4 ring-1 ring-white/10">
+          <span className="px-3 py-2">
             <Wordmark />
           </span>
         </div>
 
-        <div className="card card-pad">
+        <div className="on-light card card-pad">
           {!offer && !problem && (
             <p className="text-[13px] text-ink-muted">Checking that invitation…</p>
           )}

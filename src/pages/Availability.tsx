@@ -202,7 +202,7 @@ function Timeline({ properties, bookings, days }: { properties: Property[]; book
                               : isShort
                                 ? 'bg-status-info-soft text-status-info-ink ring-1 ring-[rgb(var(--c-status-info)/0.35)]'
                                 : openEnded
-                                  ? 'bg-gold text-white dark:text-navy-950'
+                                  ? 'bg-gold text-navy-950'
                                   : 'bg-navy-900 text-white dark:bg-navy-700',
                           )}
                           title={`${b.reference} · ${shortDate(b.start)} – ${openEnded ? 'open-ended' : shortDate(b.end ?? b.start)}`}
@@ -293,7 +293,7 @@ function MonthView({ properties, bookings: all }: { properties: Property[]; book
                   isSelected ? 'ring-2 ring-inset ring-gold' : 'hover:bg-surface-inset/70',
                 )}
               >
-                <span className={cx('tnum inline-flex h-6 w-6 items-center justify-center rounded-full text-[12px] font-medium', g.isToday ? 'bg-gold text-white dark:text-navy-950' : g.inMonth ? 'text-ink' : 'text-ink-muted/60')}>
+                <span className={cx('tnum inline-flex h-6 w-6 items-center justify-center rounded-full text-[12px] font-medium', g.isToday ? 'bg-gold text-navy-950' : g.inMonth ? 'text-ink' : 'text-ink-muted/60')}>
                   {g.day}
                 </span>
                 {g.inMonth && (
