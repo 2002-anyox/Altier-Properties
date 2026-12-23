@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Link } from 'react-router-dom'
-import { Building, Mail, Phone, Plus, Search, Star, UserPlus, Users } from 'lucide-react'
+import { Building, Mail, Phone, Search, UserPlus, Users } from 'lucide-react'
 import { PageHeader } from '../components/layout/PageHeader.js'
 import {
-  Avatar, Button, Card, Chip, EmptyState, SearchInput, SegmentedControl, Select, cx,
+  Avatar, Button, Card, Chip, EmptyState, SearchInput, SegmentedControl, Select, cx, usePages,
 } from '../components/ui'
 import { useStore } from '../lib/store.js'
 import { can } from '../lib/rbac.js'
@@ -17,7 +17,7 @@ import type { Client, ClientKind } from '../lib/types.js'
 const KIND_LABEL: Record<ClientKind, string> = { tenant: 'Tenant', guest: 'Guest', corporate: 'Corporate', owner: 'Owner' }
 
 export default function Clients() {
-  const { state, toast } = useStore()
+  const { state } = useStore()
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<'all' | ClientKind>('all')
   const [status, setStatus] = useState<'all' | Client['status']>('all')
@@ -42,11 +42,15 @@ export default function Clients() {
     })
   }, [state.clients, query, kind, status, sort])
 
+  const page = usePages(rows)
+  const homes = useMemo(() => new Map(state.properties.map((p) => [p.id, p])), [state.properties])
+
   const counts = {
     all: state.clients.length,
     tenant: state.clients.filter((c) => c.kind === 'tenant').length,
     guest: state.clients.filter((c) => c.kind === 'guest').length,
     corporate: state.clients.filter((c) => c.kind === 'corporate').length,
+    owner: state.clients.filter((c) => c.kind === 'owner').length,
   }
 
   return (
@@ -54,11 +58,11 @@ export default function Clients() {
       <PageHeader
         eyebrow="Portfolio"
         title="Clients"
-        description="Tenants, short-stay guests and corporate accounts, with their agreements, documents, payment record and every conversation on file."
+        description="Tenants, guests, companies and property owners, with their agreements, documents and payments."
         actions={
           can(state.role, 'edit:clients') && (
             <Button variant="primary" icon={<UserPlus size={15} />} onClick={() => setAdding(true)}>
-              <span className="hidden sm:inline">Add client</span>
+              Add client
             </Button>
           )
         }
@@ -75,7 +79,7 @@ export default function Clients() {
           </Select>
           <Select value={sort} onChange={(e) => setSort(e.target.value as any)} aria-label="Sort clients" className="w-auto min-w-[164px]">
             <option value="name">Sort: name</option>
-            <option value="value">Sort: lifetime value</option>
+            <option value="value">Sort: paid in total</option>
             <option value="recent">Sort: newest first</option>
           </Select>
         </div>
@@ -91,6 +95,7 @@ export default function Clients() {
               { value: 'tenant', label: 'Tenants', count: counts.tenant },
               { value: 'guest', label: 'Guests', count: counts.guest },
               { value: 'corporate', label: 'Corporate', count: counts.corporate },
+              { value: 'owner', label: 'Owners', count: counts.owner },
             ]}
           />
         </div>
@@ -106,7 +111,7 @@ export default function Clients() {
             <EmptyState
               icon={<Users size={22} />}
               title="No clients yet"
-              body="Tenants, guests and corporate accounts live here. Add somebody, then place them in a unit with an agreement."
+              body="Tenants, guests, companies and property owners go here. Add somebody, then place them in a unit with an agreement."
               action={can(state.role, 'edit:clients')
                 ? <Button variant="primary" icon={<UserPlus size={15} />} onClick={() => setAdding(true)}>Add the first client</Button>
                 : undefined}
@@ -122,8 +127,8 @@ export default function Clients() {
         </Card>
       ) : (
         <motion.ul variants={listVariants} initial="initial" animate="animate" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {rows.map((c) => {
-            const props = c.propertyIds.map((id) => state.properties.find((p) => p.id === id)).filter(Boolean)
+          {page.rows.map((c) => {
+            const props = c.propertyIds.map((id) => homes.get(id)).filter(Boolean)
             return (
               <motion.li key={c.id} variants={itemVariants}>
                 <Link
@@ -145,18 +150,18 @@ export default function Clients() {
                           : c.status === 'prospect' ? 'bg-gold-soft text-gold-ink' : 'bg-surface-inset text-ink-muted',
                       )}
                     >
-                      {c.status}
+                      {c.status === 'active' ? 'Active' : c.status === 'prospect' ? 'Prospect' : 'Past'}
                     </Chip>
                   </div>
 
                   <ul className="mt-4 space-y-1.5 text-[12.5px] text-ink-secondary">
                     <li className="flex min-w-0 items-center gap-2">
                       <Mail size={12} className="shrink-0 text-ink-muted" aria-hidden />
-                      <span className="truncate">{c.email}</span>
+                      <span className="truncate">{c.email || 'No email'}</span>
                     </li>
                     <li className="flex min-w-0 items-center gap-2">
                       <Phone size={12} className="shrink-0 text-ink-muted" aria-hidden />
-                      <span className="truncate">{c.phone}</span>
+                      <span className="truncate">{c.phone || 'No phone'}</span>
                     </li>
                   </ul>
 
@@ -169,9 +174,7 @@ export default function Clients() {
                     </div>
                     <div className="shrink-0 text-right">
                       <p className="tnum text-[15px] font-semibold text-ink">{money(c.lifetimeValue, true)}</p>
-                      <p className="mt-0.5 inline-flex items-center gap-1 text-[11.5px] text-ink-muted">
-                        <Star size={10} className="fill-gold text-gold-text" /> {c.rating.toFixed(1)}
-                      </p>
+                      <p className="mt-0.5 text-[12px] text-ink-muted">paid in total</p>
                     </div>
                   </div>
                 </Link>
@@ -180,6 +183,7 @@ export default function Clients() {
           })}
         </motion.ul>
       )}
+      {page.more}
 
       <ClientFormModal
         open={adding}

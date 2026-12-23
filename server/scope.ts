@@ -33,18 +33,17 @@ export interface Scope {
 /**
  * Runs `fn` against a handle the database's policies apply to.
  *
- * `SET LOCAL` is scoped to the transaction, so nothing leaks onto the
- * next request that borrows the same pooled connection — which, on a
- * serverless instance holding exactly one, is every request after this
- * one. The role name is interpolated because Postgres will not take it as
- * a parameter; it is this file's own constant, never anything a caller
- * supplies. The two values that do come from outside are bound.
+ * The `true` makes each setting last for the transaction and no longer,
+ * so nothing leaks onto the next request that borrows the same pooled
+ * connection — which, on a serverless instance holding exactly one, is
+ * every request after this one. Setting `role` this way is SET LOCAL
+ * ROLE; all three go in one statement because each would be a wait.
  */
 export function scoped<T>(db: Db, scope: Scope, fn: (tx: Db) => Promise<T>): Promise<T> {
   return db.transaction(async (tx) => {
-    await tx.execute(sql.raw(`SET LOCAL ROLE ${APP_ROLE}`))
-    await tx.execute(sql`select set_config('altier.profile_id', ${scope.profileId}, true)`)
-    await tx.execute(sql`select set_config('altier.organization_id', ${scope.organizationId ?? ''}, true)`)
+    await tx.execute(sql`select set_config('role', ${APP_ROLE}, true),
+      set_config('altier.profile_id', ${scope.profileId}, true),
+      set_config('altier.organization_id', ${scope.organizationId ?? ''}, true)`)
     /* A transaction handle carries the same query API as the connection
        it came from; the two driver-specific types just do not name a
        common ancestor, so this says what is already true. */

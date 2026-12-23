@@ -1992,6 +1992,128 @@ CREATE POLICY "profiles_not_used_elsewhere" ON "profiles" AS RESTRICTIVE FOR DEL
   USING (altier_only_here(id));
 
 -- ---------------------------------------------------------------
+-- migration: 0021_ask_once
+-- ---------------------------------------------------------------
+-- Asks who is reading once per query, not once per row.
+--
+-- Every policy called altier_org(), altier_role() and the rest for each row
+-- it looked at, and altier_may_see_property() did several lookups more. On a
+-- workspace with a few hundred charges that was most of a page load. The
+-- rules are unchanged: a function call inside its own SELECT is worked out
+-- once and reused, and "may this person see this property" becomes "is it in
+-- the list of properties this person has".
+
+CREATE OR REPLACE FUNCTION altier_sees_all_properties() RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT coalesce(altier_is_super_admin() OR altier_role() IN ('owner', 'accountant'), false)
+$$;
+
+CREATE OR REPLACE FUNCTION altier_my_properties() RETURNS SETOF text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT mp.property_id FROM member_properties mp
+  WHERE (SELECT altier_role()) IN ('manager', 'staff') AND mp.member_id = (SELECT altier_member())
+  UNION
+  SELECT b.property_id FROM bookings b
+  WHERE (SELECT altier_role()) = 'tenant' AND b.client_id = (SELECT altier_tenant_client())
+$$;
+
+CREATE OR REPLACE FUNCTION altier_my_linked_clients() RETURNS SETOF text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT cp.client_id FROM client_properties cp
+  WHERE (SELECT altier_sees_all_properties()) OR cp.property_id IN (SELECT altier_my_properties())
+$$;
+
+GRANT EXECUTE ON FUNCTION altier_sees_all_properties(), altier_my_properties(), altier_my_linked_clients() TO altier_app;
+
+ALTER POLICY bookings_isolation ON bookings USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND CASE WHEN (SELECT altier_is_tenant()) THEN (client_id = (SELECT altier_tenant_client())) ELSE ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())) END)));
+
+ALTER POLICY bookings_not_by_tenant_d ON bookings USING (COALESCE((NOT (SELECT altier_is_tenant())), true));
+
+ALTER POLICY bookings_not_by_tenant_u ON bookings USING (COALESCE((NOT (SELECT altier_is_tenant())), true));
+
+ALTER POLICY client_documents_isolation ON client_documents USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (client_id IN (SELECT c.id FROM clients c)))));
+
+ALTER POLICY client_documents_not_by_tenant_d ON client_documents USING (COALESCE((NOT (SELECT altier_is_tenant())), true));
+
+ALTER POLICY client_documents_not_by_tenant_u ON client_documents USING (COALESCE((NOT (SELECT altier_is_tenant())), true));
+
+ALTER POLICY client_properties_read ON client_properties USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (client_id IN (SELECT c.id FROM clients c)) AND ((SELECT altier_is_tenant()) OR ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties()))))));
+
+ALTER POLICY client_properties_remove ON client_properties USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())) AND altier_client_in_org(client_id) AND ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())))));
+
+ALTER POLICY clients_change ON clients USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND CASE WHEN ((SELECT altier_role()) = ANY (ARRAY['owner'::text, 'accountant'::text])) THEN true WHEN ((SELECT altier_role()) = 'tenant'::text) THEN false ELSE ((id IN (SELECT b.client_id FROM bookings b WHERE ((SELECT altier_sees_all_properties()) OR b.property_id IN (SELECT altier_my_properties())))) OR id IN (SELECT altier_my_linked_clients())) END)));
+
+ALTER POLICY clients_read ON clients USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND CASE WHEN ((SELECT altier_role()) = ANY (ARRAY['owner'::text, 'accountant'::text])) THEN true WHEN ((SELECT altier_role()) = 'tenant'::text) THEN (id = (SELECT altier_tenant_client())) ELSE ((id IN (SELECT b.client_id FROM bookings b WHERE ((SELECT altier_sees_all_properties()) OR b.property_id IN (SELECT altier_my_properties())))) OR id IN (SELECT altier_my_linked_clients())) END)));
+
+ALTER POLICY clients_remove ON clients USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND CASE WHEN ((SELECT altier_role()) = ANY (ARRAY['owner'::text, 'accountant'::text])) THEN true WHEN ((SELECT altier_role()) = 'tenant'::text) THEN false ELSE ((id IN (SELECT b.client_id FROM bookings b WHERE ((SELECT altier_sees_all_properties()) OR b.property_id IN (SELECT altier_my_properties())))) OR id IN (SELECT altier_my_linked_clients())) END)));
+
+ALTER POLICY communications_isolation ON communications USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (client_id IN (SELECT c.id FROM clients c)))));
+
+ALTER POLICY document_files_read ON document_files USING (((organization_id = (SELECT altier_org())) AND ((property_document_id IN ( SELECT property_documents.id FROM property_documents)) OR (client_document_id IN ( SELECT client_documents.id FROM client_documents)))));
+
+ALTER POLICY document_files_remove ON document_files USING (((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())) AND ((property_document_id IN ( SELECT property_documents.id FROM property_documents)) OR (client_document_id IN ( SELECT client_documents.id FROM client_documents)))));
+
+ALTER POLICY expenses_isolation ON expenses USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())) AND ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())))));
+
+ALTER POLICY identities_isolation ON identities USING (((SELECT altier_is_super_admin()) OR (profile_id = (SELECT altier_profile()))));
+
+ALTER POLICY invitation_properties_isolation ON invitation_properties USING (((SELECT altier_is_super_admin()) OR (EXISTS ( SELECT 1 FROM invitations p WHERE ((p.id = invitation_properties.invitation_id) AND (p.organization_id = (SELECT altier_org())))))));
+
+ALTER POLICY invitations_isolation ON invitations USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())))));
+
+ALTER POLICY invoices_isolation ON invoices USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND CASE WHEN (SELECT altier_is_tenant()) THEN (client_id = (SELECT altier_tenant_client())) ELSE ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())) END)));
+
+ALTER POLICY invoices_not_by_tenant_d ON invoices USING (COALESCE((NOT (SELECT altier_is_tenant())), true));
+
+ALTER POLICY invoices_not_by_tenant_u ON invoices USING (COALESCE((NOT (SELECT altier_is_tenant())), true));
+
+ALTER POLICY maintenance_events_isolation ON maintenance_events USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())))));
+
+ALTER POLICY maintenance_requests_isolation ON maintenance_requests USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())) AND (NOT (SELECT altier_is_tenant())))));
+
+ALTER POLICY maintenance_requests_tenant_read ON maintenance_requests USING (((organization_id = (SELECT altier_org())) AND (SELECT altier_is_tenant()) AND (client_id = (SELECT altier_tenant_client()))));
+
+ALTER POLICY member_properties_isolation ON member_properties USING (((SELECT altier_is_super_admin()) OR ((NOT (SELECT altier_is_tenant())) AND (EXISTS ( SELECT 1 FROM organization_members p WHERE ((p.id = member_properties.member_id) AND (p.organization_id = (SELECT altier_org()))))) AND (EXISTS ( SELECT 1 FROM properties q WHERE ((q.id = member_properties.property_id) AND (q.organization_id = (SELECT altier_org()))))))));
+
+ALTER POLICY notification_reads_isolation ON notification_reads USING (((organization_id = (SELECT altier_org())) AND (member_id = (SELECT altier_member()))));
+
+ALTER POLICY occupancy_spells_isolation ON occupancy_spells USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())) AND (NOT (SELECT altier_is_tenant())))));
+
+ALTER POLICY organization_members_isolation ON organization_members USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((NOT (SELECT altier_is_tenant())) OR (profile_id = (SELECT altier_profile()))))));
+
+ALTER POLICY organizations_change ON organizations USING (((id = (SELECT altier_org())) AND ((SELECT altier_role()) = 'owner'::text)));
+
+ALTER POLICY organizations_read ON organizations USING (((SELECT altier_is_super_admin()) OR (id = (SELECT altier_org()))));
+
+ALTER POLICY payments_change ON payments USING (((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())) AND (invoice_id IN ( SELECT invoices.id FROM invoices))));
+
+ALTER POLICY payments_read ON payments USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (invoice_id IN ( SELECT invoices.id FROM invoices)))));
+
+ALTER POLICY profiles_isolation ON profiles USING (((SELECT altier_is_super_admin()) OR (id = (SELECT altier_profile())) OR (EXISTS ( SELECT 1 FROM organization_members om WHERE ((om.profile_id = profiles.id) AND (om.organization_id = (SELECT altier_org())))))));
+
+ALTER POLICY profiles_not_used_elsewhere ON profiles USING (altier_only_here(id));
+
+ALTER POLICY properties_change ON properties USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((SELECT altier_sees_all_properties()) OR id IN (SELECT altier_my_properties())))));
+
+ALTER POLICY properties_read ON properties USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((SELECT altier_sees_all_properties()) OR id IN (SELECT altier_my_properties())))));
+
+ALTER POLICY properties_remove ON properties USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((SELECT altier_sees_all_properties()) OR id IN (SELECT altier_my_properties())))));
+
+ALTER POLICY property_amenities_isolation ON property_amenities USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())))));
+
+ALTER POLICY property_documents_isolation ON property_documents USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())) AND (NOT (SELECT altier_is_tenant())))));
+
+ALTER POLICY property_maintenance_notes_isolation ON property_maintenance_notes USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())) AND (NOT (SELECT altier_is_tenant())))));
+
+ALTER POLICY reminder_settings_isolation ON reminder_settings USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())))));
+
+ALTER POLICY role_permissions_isolation ON role_permissions USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())))));
+
+ALTER POLICY sessions_isolation ON sessions USING (((SELECT altier_is_super_admin()) OR (profile_id = (SELECT altier_profile()))));
+
+ALTER POLICY subscriptions_isolation ON subscriptions USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())))));
+
+-- ---------------------------------------------------------------
 -- Record the migrations as applied, so `npm run db:migrate`
 -- against this database does nothing rather than failing.
 -- ---------------------------------------------------------------
@@ -2022,6 +2144,7 @@ INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('f2b325b
 INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('f5bb49a3cc33122a666c03bffe2d40eba20114de6433f615438fe32e465d72ea', 1788419300000);
 INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('c7c41af3e2966b897ef4906e0cb1b5ef2150cec3096a1c543ae44719f2d1b69b', 1788419400000);
 INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('a089b3c79d4e50daa43933f8b74e34a43bfacef2e39d5a79c10eda875e055642', 1788505800000);
+INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('77d3edb189bf4a7e5ca0f74089b0d21edd3b785009060a47943e43bebd65794e', 1788505900000);
 
 -- ---------------------------------------------------------------
 -- Reminder settings. One row, always id 1 — the app reads it on

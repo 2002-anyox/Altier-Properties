@@ -137,8 +137,7 @@ export function createApp(db: Db, driver: string) {
        read and every write still went through. Reading stays open on
        purpose: somebody's records are never held back from them. */
     if (req.method !== 'GET') {
-      const [sub] = await db.select({ status: subscriptions.status, trialEndsAt: subscriptions.trialEndsAt })
-        .from(subscriptions).where(eq(subscriptions.organizationId, membership.organizationId))
+      const sub = viewer.subscription
       if (!sub || !subscriptionOpen(sub, dayIn(viewer.timezone))) {
         throw new NoSubscription(sub?.status === 'trialing'
           ? 'Your free trial has ended. Everything is still here to read. Contact Altier to choose a plan and make changes again.'

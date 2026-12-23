@@ -1,15 +1,17 @@
-import { useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { Wordmark } from './Wordmark.js'
 import { Button } from '../ui'
 import { useStore } from '../../lib/store.js'
 import { diagnose, type Diagnosis } from '../../lib/api.js'
-import SignIn from '../../pages/SignIn.js'
-import Join from '../../pages/Join.js'
-import Landing from '../../pages/Landing.js'
-import SignUp from '../../pages/SignUp.js'
 import { doorFrom, useHash } from '../../lib/hash.js'
+
+/* The public pages load only for somebody who is signed out. */
+const SignIn = lazy(() => import('../../pages/SignIn.js'))
+const Join = lazy(() => import('../../pages/Join.js'))
+const Landing = lazy(() => import('../../pages/Landing.js'))
+const SignUp = lazy(() => import('../../pages/SignUp.js'))
 
 /**
  * Shown when there should be an API and there is not.
@@ -87,19 +89,24 @@ export function BootGate({ children }: { children: React.ReactNode }) {
     const door = doorFrom(hash)
     /* Somebody arriving on an invitation has no account yet and would
        find both the landing page and the sign-in form a dead end. */
-    if (typeof door === 'object') return <Join token={door.join} />
-    if (door === 'signin') return <SignIn />
+    const page = typeof door === 'object' ? <Join token={door.join} />
+      : door === 'signin' ? <SignIn />
     /* Closed while the very first account is being made: on an empty
        database the setup form is the front door, and a second one
        offering a trial would be a confusing race with it. */
-    if (door === 'signup' && !state.setupNeeded) return <SignUp />
+      : door === 'signup' && !state.setupNeeded ? <SignUp />
     /* Everybody else gets the landing page. Pressing "Sign In" there sets
        the hash, which useHash notices, and this runs again. */
-    return <Landing />
+      : <Landing />
+    return <Suspense fallback={<Waiting />}>{page}</Suspense>
   }
 
   if (state.hydrated) return <>{children}</>
 
+  return <Waiting />
+}
+
+function Waiting() {
   return (
     <div className="flex min-h-[100dvh] items-center justify-center bg-surface px-6" role="status" aria-live="polite">
       <motion.div

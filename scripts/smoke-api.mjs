@@ -1181,6 +1181,92 @@ try {
 
   for (const id of filler) await get(`/workspace/invitations/${id}`, { method: 'DELETE' })
 
+  /* ---------------------- a tenant's own link ------------------------ *
+   * The link is how most tenants get in: they choose the password, and
+   * nobody here ever knows it. The second half is somebody who already
+   * has an account of their own — setting a password for them is refused,
+   * and closing their login here must not touch that account.
+   * ------------------------------------------------------------------- */
+  const renter = (id, email) => ({
+    id, name: 'Linked Renter', kind: 'tenant', email, phone: '', nationality: 'Ugandan',
+    since: today, status: 'active', propertyIds: [], idDocuments: [], notes: '',
+    emergencyContact: '', communications: [], lifetimeValue: 0, rating: 0,
+  })
+  const tokenOf = async (res) => (await res.json()).link.split('/join/')[1]
+  const linked = `c-link-${stamp}`
+  const linkedEmail = `linked.${stamp}@example.com`
+  await get('/clients', json(renter(linked, linkedEmail)))
+  const seatsBefore = (await get('/workspace').then((r) => r.json())).seats.used
+  const firstLink = await get(`/clients/${linked}/portal-invitation`, json({}))
+  ok(firstLink.status === 200, `a tenant can be given a link (got ${firstLink.status})`)
+  const firstToken = await tokenOf(firstLink)
+  const pendingRow = (await get('/clients/portal').then((r) => r.json())).portal.find((r) => r.clientId === linked)
+  ok(pendingRow?.invited === true, 'and is listed as invited, not as signed up')
+  const nowSpace = await get('/workspace').then((r) => r.json())
+  ok(nowSpace.seats.used === seatsBefore && !nowSpace.invitations.some((i) => i.email === linkedEmail),
+     'taking no seat, and off the staff list')
+  const secondToken = await tokenOf(await get(`/clients/${linked}/portal-invitation`, json({})))
+  cookie = ''
+  const stale = await get(`/auth/invitation/${firstToken}`, json({ name: 'X Y', password: TENANT_PASSWORD }))
+  ok(stale.status >= 400, `a new link retires the old one (got ${stale.status})`)
+  const tookUp = await get(`/auth/invitation/${secondToken}`, json({ name: 'Linked Renter', password: TENANT_PASSWORD }))
+  ok(tookUp.status === 200, `the current one lets them choose a password (got ${tookUp.status})`)
+  const linkedView = await get('/portfolio').then((r) => r.json())
+  ok(linkedView.clients.length === 1 && linkedView.clients[0].id === linked,
+     `and shows them their own record alone (${linkedView.clients.length})`)
+  cookie = ownerSession
+
+  const withdrawn = `c-withdrawn-${stamp}`
+  await get('/clients', json(renter(withdrawn, `withdrawn.${stamp}@example.com`)))
+  const deadToken = await tokenOf(await get(`/clients/${withdrawn}/portal-invitation`, json({})))
+  const pulled = await get(`/clients/${withdrawn}/portal`, { method: 'DELETE' })
+  ok(pulled.status === 200, `a link can be withdrawn (got ${pulled.status})`)
+  cookie = ''
+  const afterPull = await get(`/auth/invitation/${deadToken}`, json({ name: 'X Y', password: TENANT_PASSWORD }))
+  ok(afterPull.status >= 400, `and is dead from then on (got ${afterPull.status})`)
+
+  const ownEmail = `own.account.${stamp}@example.com`
+  const ownSignup = await get('/auth/signup', jsonInit({
+    name: 'Own Account', email: ownEmail, password: 'their-own-long-password', organizationName: 'Their Own Place',
+  }))
+  ok(ownSignup.status === 200, `somebody has an account of their own (got ${ownSignup.status})`)
+  cookie = ownerSession
+  const both = `c-both-${stamp}`
+  await get('/clients', json(renter(both, ownEmail)))
+  const clash = await get(`/clients/${both}/portal`, json({ password: TENANT_PASSWORD }))
+  ok(clash.status === 409 || clash.status === 400, `their password cannot be set from here (got ${clash.status})`)
+  const bothToken = await tokenOf(await get(`/clients/${both}/portal-invitation`, json({})))
+  cookie = ''
+  const bothIn = await get(`/auth/invitation/${bothToken}`, json({ password: 'their-own-long-password' }))
+  ok(bothIn.status === 200, `but a link and their own password let them in (got ${bothIn.status})`)
+  cookie = ownerSession
+  const bothOut = await get(`/clients/${both}/portal`, { method: 'DELETE' })
+  ok(bothOut.status === 200, `closing it here works (got ${bothOut.status})`)
+  cookie = ''
+  const survives = await get('/auth/login', jsonInit({ email: ownEmail, password: 'their-own-long-password' }))
+  ok(survives.status === 200, `and leaves their own account alone (got ${survives.status})`)
+  const theirOrg = (await get('/auth/me').then((r) => r.json())).workspace?.organizationId
+  ok(!!theirOrg, 'with its own workspace still in it')
+
+  /* --------------------- plans, set by Altier ------------------------ */
+  const noPlan = await get(`/admin/organizations/${theirOrg}/subscription`, put({ plan: 'enterprise', status: 'active' }))
+  ok(noPlan.status === 403, `an owner cannot set their own plan (got ${noPlan.status})`)
+  if (process.env.DATABASE_URL) {
+    const { default: pg } = await import('pg')
+    const direct = new pg.Client({ connectionString: process.env.DATABASE_URL })
+    await direct.connect()
+    await direct.query('update profiles set is_super_admin = true where email = $1', [ownEmail])
+    const badPlan = await get(`/admin/organizations/${theirOrg}/subscription`, put({ plan: 'golden', status: 'active' }))
+    ok(badPlan.status === 400, `support cannot set a plan that does not exist (got ${badPlan.status})`)
+    const setPlan = await get(`/admin/organizations/${theirOrg}/subscription`, put({ plan: 'enterprise', status: 'active' }))
+    ok(setPlan.status === 200, `and can set one that does (got ${setPlan.status})`)
+    const seatsNow = (await get('/workspace').then((r) => r.json())).seats
+    ok(seatsNow.limit === null, `which changes the seats at once (${seatsNow.limit})`)
+    await direct.query('update profiles set is_super_admin = false where email = $1', [ownEmail])
+    await direct.end()
+  }
+  cookie = ownerSession
+
   /* ---------------------- the roles are enforced --------------------- *
    * The matrix used to decide what the interface drew. This is the check
    * that it now decides what the server will do, which is the only place

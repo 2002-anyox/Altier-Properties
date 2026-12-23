@@ -247,9 +247,14 @@ export async function defaultOrganization(db: Db, profileId: string): Promise<st
 export async function permissionMatrix(
   db: Db, organizationId: string,
 ): Promise<Record<Role, Permission[]>> {
-  const rows = await db.select().from(t.rolePermissions)
-    .where(eq(t.rolePermissions.organizationId, organizationId))
+  return matrixFrom(await db.select().from(t.rolePermissions)
+    .where(eq(t.rolePermissions.organizationId, organizationId)))
+}
 
+/** The published defaults, with one workspace's own changes on top. */
+export function matrixFrom(
+  rows: Array<Pick<typeof t.rolePermissions.$inferSelect, 'role' | 'permission' | 'allowed'>>,
+): Record<Role, Permission[]> {
   const out = Object.fromEntries(
     Object.entries(DEFAULT_PERMISSIONS).map(([role, list]) => [role, new Set(list)]),
   ) as Record<Role, Set<Permission>>

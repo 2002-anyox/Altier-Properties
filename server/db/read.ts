@@ -12,7 +12,8 @@ import { DEFAULT_REMINDERS, DEFAULT_TIMEZONE, EMPTY_BUSINESS } from '../../src/l
 import { dayIn } from '../../src/lib/dates.js'
 import { chargeSign, invoiceStatusOn, propertyStatusOn } from '../../src/lib/derive.js'
 import { paidThroughOf } from '../../src/lib/create.js'
-import { permissionMatrix } from '../workspace.js'
+import { matrixFrom } from '../workspace.js'
+import { together } from './together.js'
 import type { Db } from './client.js'
 import * as t from './schema.js'
 import type {
@@ -54,16 +55,16 @@ export async function readPortfolio(
   /** Whose read and unread notifications to include. */
   memberId: string | null = null,
 ): Promise<Portfolio> {
-  const [
+  /* One statement, not twenty-three: see together.ts. */
+  const {
     teamRows, propertyRows, amenityRows, noteRows, propertyDocRows, spellRows,
-    clientRows, clientPropertyRows, clientDocRows, commRows,
-    bookingRows, invoiceRows, requestRows, eventRows, settingsRows,
-    assignmentRows, paymentRows, expenseRows, propertyFileRows, clientFileRows, businessRows, readRows,
-    permissions,
-  ] = await Promise.all([
+    clientRows, clientPropertyRows, clientDocRows, commRows, bookingRows, invoiceRows,
+    requestRows, eventRows, settingsRows, assignmentRows, paymentRows, expenseRows,
+    propertyFileRows, clientFileRows, businessRows, readRows, permissionRows,
+  } = await together(db, {
     /* Staff only. A tenant's portal login is a membership too, and it does
        not belong on the team list. */
-    db.select({
+    teamRows: db.select({
       id: t.organizationMembers.id,
       name: t.profiles.name,
       role: t.organizationMembers.role,
@@ -79,50 +80,50 @@ export async function readPortfolio(
         ne(t.organizationMembers.role, 'tenant'),
       ))
       .orderBy(asc(t.organizationMembers.id)),
-    db.select().from(t.properties)
+    propertyRows: db.select().from(t.properties)
       .where(eq(t.properties.organizationId, organizationId))
       .orderBy(asc(t.properties.id)),
-    db.select().from(t.propertyAmenities).where(eq(t.propertyAmenities.organizationId, organizationId)).orderBy(asc(t.propertyAmenities.amenity)),
-    db.select().from(t.propertyNotes).where(eq(t.propertyNotes.organizationId, organizationId)).orderBy(asc(t.propertyNotes.position)),
-    db.select().from(t.propertyDocuments).where(eq(t.propertyDocuments.organizationId, organizationId)).orderBy(asc(t.propertyDocuments.id)),
-    db.select().from(t.occupancySpells).where(eq(t.occupancySpells.organizationId, organizationId)).orderBy(asc(t.occupancySpells.id)),
-    db.select().from(t.clients)
+    amenityRows: db.select().from(t.propertyAmenities).where(eq(t.propertyAmenities.organizationId, organizationId)).orderBy(asc(t.propertyAmenities.amenity)),
+    noteRows: db.select().from(t.propertyNotes).where(eq(t.propertyNotes.organizationId, organizationId)).orderBy(asc(t.propertyNotes.position)),
+    propertyDocRows: db.select().from(t.propertyDocuments).where(eq(t.propertyDocuments.organizationId, organizationId)).orderBy(asc(t.propertyDocuments.id)),
+    spellRows: db.select().from(t.occupancySpells).where(eq(t.occupancySpells.organizationId, organizationId)).orderBy(asc(t.occupancySpells.id)),
+    clientRows: db.select().from(t.clients)
       .where(eq(t.clients.organizationId, organizationId))
       .orderBy(asc(t.clients.id)),
-    db.select().from(t.clientProperties).where(eq(t.clientProperties.organizationId, organizationId)),
-    db.select().from(t.clientDocuments).where(eq(t.clientDocuments.organizationId, organizationId)).orderBy(asc(t.clientDocuments.id)),
-    db.select().from(t.communications).where(eq(t.communications.organizationId, organizationId)).orderBy(asc(t.communications.at)),
-    db.select().from(t.bookings)
+    clientPropertyRows: db.select().from(t.clientProperties).where(eq(t.clientProperties.organizationId, organizationId)),
+    clientDocRows: db.select().from(t.clientDocuments).where(eq(t.clientDocuments.organizationId, organizationId)).orderBy(asc(t.clientDocuments.id)),
+    commRows: db.select().from(t.communications).where(eq(t.communications.organizationId, organizationId)).orderBy(asc(t.communications.at)),
+    bookingRows: db.select().from(t.bookings)
       .where(eq(t.bookings.organizationId, organizationId))
       .orderBy(asc(t.bookings.id)),
-    db.select().from(t.invoices).where(eq(t.invoices.organizationId, organizationId)),
-    db.select().from(t.maintenanceRequests)
+    invoiceRows: db.select().from(t.invoices).where(eq(t.invoices.organizationId, organizationId)),
+    requestRows: db.select().from(t.maintenanceRequests)
       .where(eq(t.maintenanceRequests.organizationId, organizationId))
       .orderBy(asc(t.maintenanceRequests.id)),
-    db.select().from(t.maintenanceEvents).where(eq(t.maintenanceEvents.organizationId, organizationId)).orderBy(asc(t.maintenanceEvents.position)),
-    db.select().from(t.reminderSettings)
+    eventRows: db.select().from(t.maintenanceEvents).where(eq(t.maintenanceEvents.organizationId, organizationId)).orderBy(asc(t.maintenanceEvents.position)),
+    settingsRows: db.select().from(t.reminderSettings)
       .where(eq(t.reminderSettings.organizationId, organizationId)).limit(1),
-    db.select().from(t.memberProperties).where(inArray(t.memberProperties.memberId,
+    assignmentRows: db.select().from(t.memberProperties).where(inArray(t.memberProperties.memberId,
       db.select({ id: t.organizationMembers.id }).from(t.organizationMembers)
         .where(eq(t.organizationMembers.organizationId, organizationId)))),
-    db.select().from(t.payments).where(eq(t.payments.organizationId, organizationId))
+    paymentRows: db.select().from(t.payments).where(eq(t.payments.organizationId, organizationId))
       .orderBy(asc(t.payments.paidOn), asc(t.payments.createdAt), asc(t.payments.id)),
-    db.select().from(t.expenses).where(eq(t.expenses.organizationId, organizationId))
+    expenseRows: db.select().from(t.expenses).where(eq(t.expenses.organizationId, organizationId))
       .orderBy(desc(t.expenses.spentOn), asc(t.expenses.id)),
     /* Which documents have a file, and never the files. */
-    db.select({ id: t.documentFiles.propertyDocumentId }).from(t.documentFiles)
+    propertyFileRows: db.select({ id: t.documentFiles.propertyDocumentId }).from(t.documentFiles)
       .where(and(eq(t.documentFiles.organizationId, organizationId), isNotNull(t.documentFiles.propertyDocumentId))),
-    db.select({ id: t.documentFiles.clientDocumentId }).from(t.documentFiles)
+    clientFileRows: db.select({ id: t.documentFiles.clientDocumentId }).from(t.documentFiles)
       .where(and(eq(t.documentFiles.organizationId, organizationId), isNotNull(t.documentFiles.clientDocumentId))),
-    db.select().from(t.organizations).where(eq(t.organizations.id, organizationId)).limit(1),
-    memberId
-      ? db.select({ id: t.notificationReads.notificationId, dismissed: t.notificationReads.dismissed })
-        .from(t.notificationReads).where(eq(t.notificationReads.memberId, memberId))
-      : Promise.resolve([]),
+    businessRows: db.select().from(t.organizations).where(eq(t.organizations.id, organizationId)).limit(1),
+    /* Nobody in particular has read nothing. */
+    readRows: db.select({ id: t.notificationReads.notificationId, dismissed: t.notificationReads.dismissed })
+        .from(t.notificationReads).where(eq(t.notificationReads.memberId, memberId ?? '')),
     /* What each role reaches here. Every screen that gates on it already
        has the portfolio in hand. */
-    permissionMatrix(db, organizationId),
-  ])
+    permissionRows: db.select().from(t.rolePermissions).where(eq(t.rolePermissions.organizationId, organizationId)),
+  })
+  const permissions = matrixFrom(permissionRows)
 
   const amenities = groupBy(amenityRows, 'propertyId')
   const notes = groupBy(noteRows, 'propertyId')
