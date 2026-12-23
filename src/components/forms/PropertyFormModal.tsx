@@ -134,7 +134,7 @@ export function PropertyFormModal({
           <Field label="Street or building" id="pf-line1">
             <Input id="pf-line1" value={draft.line1} onChange={(e) => set('line1', e.target.value)} placeholder="e.g. 14 Acacia Avenue" />
           </Field>
-          <Field label="Area or suburb" id="pf-district" hint="Groups the unit on the portfolio map.">
+          <Field label="Area or suburb" id="pf-district" hint="Properties can be filtered by it.">
             <Input id="pf-district" value={draft.district} onChange={(e) => set('district', e.target.value)} placeholder="e.g. Kololo" />
           </Field>
           <Field label="District" id="pf-city">

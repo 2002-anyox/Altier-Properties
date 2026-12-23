@@ -334,7 +334,7 @@ export function BookingFormModal({
           </div>
           )}
 
-          <Field label="Notes" id="bf-notes">
+          <Field label="Notes" id="bf-notes" hint="For staff. The tenant does not see this.">
             <Textarea id="bf-notes" value={draft.notes} onChange={(e) => set('notes', e.target.value)} placeholder="Handover arrangements, agreed conditions…" />
           </Field>
         </div>

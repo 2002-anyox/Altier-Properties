@@ -139,6 +139,10 @@ export function currentMember(state: State): TeamMember {
 /* Nothing until the server answers. There is no bundled portfolio to
    start from, so the first frame is empty and the boot gate holds the app
    behind it until the real one arrives. */
+/** What a new session opens on. Somebody in no workspace has nothing to load. */
+const portfolioFor = async (member: SessionMember): ReturnType<typeof loadPortfolio> =>
+  member.role ? loadPortfolio() : { portfolio: emptyPortfolio(), source: 'database' }
+
 const seed = (): State => stateFrom(emptyPortfolio(), 'database', false)
 
 function reducer(state: State, action: Action): State {
@@ -441,8 +445,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           workspace: session.workspace ?? null,
           workspaces: session.workspaces ?? [],
         })
-        if (!session.member) {
-          // Signed out: nothing to load, and the gate will ask for a password.
+        if (!session.member?.role) {
+          // Signed out, or in no workspace: nothing to load, and the gate says which.
           dispatch({ type: 'sync', portfolio: emptyPortfolio(), source: 'database' })
           return
         }
@@ -485,8 +489,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const signIn = useCallback(async (email: string, password: string) => {
     const { member } = await auth.login(email, password)
     dispatch({ type: 'signed-in', member })
-    const { portfolio } = await loadPortfolio()
-    dispatch({ type: 'sync', portfolio, source: 'database' })
+    dispatch({ type: 'sync', ...await portfolioFor(member) })
     await refreshAccount().catch(() => { /* cosmetic; the session is real */ })
   }, [refreshAccount])
 
@@ -497,16 +500,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }) => {
     const { member } = await auth.signUp(input)
     dispatch({ type: 'signed-in', member })
-    const { portfolio } = await loadPortfolio()
-    dispatch({ type: 'sync', portfolio, source: 'database' })
+    dispatch({ type: 'sync', ...await portfolioFor(member) })
     await refreshAccount().catch(() => { /* cosmetic; the session is real */ })
   }, [refreshAccount])
 
   const createOwner = useCallback(async (owner: { name: string; email: string; password: string; token?: string }) => {
     const { member } = await auth.setup(owner)
     dispatch({ type: 'signed-in', member })
-    const { portfolio } = await loadPortfolio()
-    dispatch({ type: 'sync', portfolio, source: 'database' })
+    dispatch({ type: 'sync', ...await portfolioFor(member) })
     await refreshAccount().catch(() => { /* cosmetic; the session is real */ })
   }, [refreshAccount])
 
@@ -522,8 +523,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     try {
       const { member } = await workspace.switchTo(organizationId)
       dispatch({ type: 'signed-in', member })
-      const { portfolio } = await loadPortfolio()
-      dispatch({ type: 'sync', portfolio, source: 'database' })
+      dispatch({ type: 'sync', ...await portfolioFor(member) })
       await refreshAccount().catch(() => { /* cosmetic; the session is real */ })
     } catch (error) {
       toast({ title: 'Could not switch', body: (error as Error).message, tone: 'critical' })

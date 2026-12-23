@@ -137,7 +137,7 @@ export default function Tenants() {
             title="Renters"
             subtitle={`${renters.length} ${renters.length === 1 ? 'person' : 'people'}`}
           />
-          <motion.ul variants={listVariants} initial="hidden" animate="show" className="mt-3 divide-y divide-[rgb(var(--c-border))]">
+          <motion.ul variants={listVariants} initial="initial" animate="animate" className="mt-3 divide-y divide-[rgb(var(--c-border))]">
             {page.rows.map((client) => {
               const login = hasLogin.get(client.id)
               return (

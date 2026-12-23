@@ -284,15 +284,23 @@ export function NumberInput({
 }) {
   const [text, setText] = useState(() => (money ? groupDigits(value) : String(value)))
   const [editing, setEditing] = useState(false)
+  /* Being in the field is not the same as having typed in it: a dialog puts
+     the cursor here on opening, before the figure it opens with arrives. */
+  const typed = useRef(false)
 
-  /* While somebody is typing, what they have typed is the truth. Once they
-     leave, the record is — including a correction the caller made. */
-  useEffect(() => { if (!editing) setText(money ? groupDigits(value) : String(value)) }, [value, editing, money])
+  /* While somebody is typing, what they have typed is the truth. Until they
+     do, and once they leave, the record is — including a correction the
+     caller made. */
+  useEffect(() => {
+    if (!editing || !typed.current) setText(money ? groupDigits(value) : String(value))
+  }, [value, editing, money])
 
   const bounds = { min, max }
 
   const commit = () => {
     setEditing(false)
+    if (!typed.current) return
+    typed.current = false
     const next = commitNumber(text, bounds, money)
     setText(money ? groupDigits(next) : String(next))
     if (next !== value) onChange(next)
@@ -326,6 +334,7 @@ export function NumberInput({
         onChange={(e) => {
           const raw = e.target.value
           if (!acceptable(raw, money)) return
+          typed.current = true
           setText(raw)
           /* Reported unclamped so a half-typed "1" on the way to "12" is not
              pulled up to the floor under the cursor. commit() squares it up. */
@@ -874,12 +883,17 @@ export function useDialog(open: boolean, onClose: () => void) {
   const panel = useRef<HTMLDivElement>(null)
   const close = useRef(onClose)
   close.current = onClose
+  /* Read while rendering: by the time the effect runs, a field that asks
+     for focus already has it, and that field is about to go away. */
+  const cameFrom = useRef<HTMLElement | null>(null)
+  const wasOpen = useRef(false)
+  if (open && !wasOpen.current) cameFrom.current = document.activeElement as HTMLElement | null
+  wasOpen.current = open
   useLockBody(open)
   useEffect(() => {
     if (!open) return
     const me = Symbol('dialog')
     openDialogs.push(me)
-    const cameFrom = document.activeElement as HTMLElement | null
     const reachable = () => [...(panel.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])]
       .filter((el) => el.offsetParent !== null)
     if (!panel.current?.contains(document.activeElement)) {
@@ -904,7 +918,7 @@ export function useDialog(open: boolean, onClose: () => void) {
     return () => {
       window.removeEventListener('keydown', onKey)
       openDialogs.splice(openDialogs.indexOf(me), 1)
-      if (cameFrom?.isConnected) cameFrom.focus({ preventScroll: true })
+      if (cameFrom.current?.isConnected) cameFrom.current.focus({ preventScroll: true })
     }
   }, [open])
   return panel
@@ -926,26 +940,6 @@ export function useEscape(active: boolean, fn: () => void) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [active, fn])
-}
-
-/** Counts a number up on mount — used once per figure, never on every re-render. */
-export function useCountUp(target: number, duration = 900) {
-  const [value, setValue] = useState(0)
-  const raf = useRef<number>()
-  useEffect(() => {
-    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    if (reduce) { setValue(target); return }
-    const start = performance.now()
-    const tick = (now: number) => {
-      const t = Math.min(1, (now - start) / duration)
-      const eased = 1 - Math.pow(1 - t, 3)
-      setValue(target * eased)
-      if (t < 1) raf.current = requestAnimationFrame(tick)
-    }
-    raf.current = requestAnimationFrame(tick)
-    return () => { if (raf.current) cancelAnimationFrame(raf.current) }
-  }, [target, duration])
-  return value
 }
 
 /**

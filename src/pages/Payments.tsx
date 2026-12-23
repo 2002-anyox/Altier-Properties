@@ -310,16 +310,16 @@ export default function Payments() {
                     <tr key={i.id} {...pressable(() => setOpenInvoice(i), `Open ${i.number}`)} className="group cursor-pointer transition-colors hover:bg-surface-inset/60">
                       <td className="px-5 py-3 sm:px-6">
                         <span className="block font-medium text-ink">{i.number}</span>
-                        <span className="block truncate text-[11.5px] text-ink-muted">{i.memo}</span>
+                        <span className="block max-w-[210px] truncate text-[11.5px] text-ink-muted" title={i.memo}>{i.memo}</span>
                       </td>
                       <td className="px-4 py-3">
                         <span className="flex items-center gap-2">
                           <Avatar name={c?.name ?? '?'} size={26} tone="soft" />
-                          <span className="truncate text-ink-secondary">{c?.name}</span>
+                          <span className="max-w-[150px] truncate text-ink-secondary" title={c?.name}>{c?.name}</span>
                         </span>
                       </td>
                       <td className="px-4 py-3 text-ink-secondary">{p?.name}</td>
-                      <td className="px-4 py-3">
+                      <td className="whitespace-nowrap px-4 py-3">
                         <span className="block text-ink-secondary">{shortDate(i.dueOn)}</span>
                         <span className={cx('block text-[11.5px]', late > 0 ? 'text-status-critical-ink' : 'text-ink-muted')}>
                           {late > 0 ? `${late} days late` : relativeDay(i.dueOn)}

@@ -278,9 +278,10 @@ export function settleStay(
   /* Everything on the agreement, not only the charges that buy time — a
      departure is the moment somebody asks whether the account is clear,
      and an unpaid water bill is part of that answer. Credit notes already
-     raised count the other way. */
+     raised count the other way. A deposit nobody paid is not part of it:
+     it secures a stay that is over, so leaving drops it. */
   const outstanding = invoices
-    .filter((i) => i.bookingId === booking.id)
+    .filter((i) => i.bookingId === booking.id && !(booking.departedOn && i.type === 'deposit'))
     .reduce((a, i) => a + chargeSign(i.type) * (i.amount - i.paidAmount), 0)
 
   return {

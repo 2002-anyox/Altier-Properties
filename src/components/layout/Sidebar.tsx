@@ -119,13 +119,19 @@ export function MobileSidebar({ open, onClose }: { open: boolean; onClose: () =>
       />
       <motion.div
         ref={panel} tabIndex={-1}
-        role="dialog" aria-modal="true" aria-label={t('nav.more')}
+        /* A dialog only while it is open: the store holds off refreshing
+           while there is one, and this panel is always in the page. */
+        role={open ? 'dialog' : undefined} aria-modal={open || undefined} aria-label={open ? t('nav.more') : undefined}
         initial={false}
-        /* Hidden once it has slid away, or a keyboard walks through links
-           nobody can see on the way to the page. */
-        animate={open ? { x: 0, visibility: 'visible' } : { x: '-100%', transitionEnd: { visibility: 'hidden' } }}
+        animate={{ x: open ? 0 : '-100%' }}
         transition={spring}
-        className="absolute inset-y-0 left-0 w-[min(280px,84vw)] shadow-rail outline-none"
+        /* Hidden once it has slid away, or a keyboard walks through links
+           nobody can see on the way to the page. Shown at once on opening,
+           because nothing hidden can take focus. */
+        className={clsx(
+          'absolute inset-y-0 left-0 w-[min(280px,84vw)] shadow-rail outline-none',
+          open ? 'visible' : 'invisible [transition:visibility_0s_linear_400ms]',
+        )}
       >
         <SidebarContent onNavigate={onClose} />
         <div className="absolute right-3 top-4">

@@ -12,7 +12,7 @@ import { and, eq, inArray, ne, sql } from 'drizzle-orm'
 import type { Db } from './db/client.js'
 import * as t from './db/schema.js'
 import { BadInput, Conflict, NotFound, requireOne, type Workspace } from './errors.js'
-import { applyCredits, lockBooking, log, nextNumber } from './ledger.js'
+import { applyCredits, dropUnpaidDeposits, lockBooking, log, nextNumber } from './ledger.js'
 import { day, email as emailOf, money, oneOf, text } from './validate.js'
 import { rentFallingDue, settlementCharges } from '../src/lib/create.js'
 import { dayIn } from '../src/lib/dates.js'
@@ -426,6 +426,8 @@ export async function checkOut(
   await db.update(t.properties)
     .set({ status: 'available', availableFrom: departedOn })
     .where(eq(t.properties.id, booking.propertyId))
+
+  await dropUnpaidDeposits(db, w, id)
 
   /* The bill follows the days, not the plan.
      A stay is priced before anybody has stayed in it, so a departure is

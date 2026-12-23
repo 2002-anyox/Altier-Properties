@@ -301,6 +301,15 @@ export async function waiveCharge(db: Db, w: Workspace, invoiceId: string, input
   await log(db, w, invoice.clientId, `Charge written off · ${invoice.number}`, `${ugx(outstanding)}: ${reason}`)
 }
 
+/** They have left. A deposit secures the stay, so what was never paid of it is no longer asked for. */
+export async function dropUnpaidDeposits(db: Db, w: Workspace, bookingId: string) {
+  const rows = await db.select().from(t.invoices).where(and(
+    eq(t.invoices.organizationId, w.organizationId), eq(t.invoices.bookingId, bookingId),
+    eq(t.invoices.type, 'deposit'), sql`${t.invoices.amount} > ${t.invoices.paidAmount}`,
+  )).for('update')
+  for (const row of rows) await dropUnpaidDeposit(db, row)
+}
+
 async function dropUnpaidDeposit(db: Db, invoice: InvoiceRow) {
   if (invoice.paidAmount === 0) await db.delete(t.invoices).where(eq(t.invoices.id, invoice.id))
   else {

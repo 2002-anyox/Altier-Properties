@@ -136,16 +136,16 @@ export default function Portal() {
                   {overdue.length ? ` · ${overdue.length} past its due date` : ''}
                 </p>
               </div>
-              <motion.ul variants={listVariants} initial="hidden" animate="show" className="divide-y divide-[rgb(var(--c-border))]">
+              <motion.ul variants={listVariants} initial="initial" animate="animate" className="divide-y divide-[rgb(var(--c-border))]">
                 {owing.map((invoice) => (
-                  <motion.li key={invoice.id} variants={itemVariants} className="flex flex-wrap items-center gap-3 px-5 py-3.5 sm:px-6">
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13.5px] font-medium text-ink">{invoice.memo}</span>
+                  <motion.li key={invoice.id} variants={itemVariants} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-3.5 sm:px-6">
+                    <span className="min-w-0 basis-full sm:flex-1 sm:basis-0">
+                      <span className="block text-[13.5px] font-medium text-ink">{invoice.memo}</span>
                       <span className="block text-[11.5px] text-ink-muted">
                         {propertyName(invoice.propertyId)} · {invoice.number}
                       </span>
                     </span>
-                    <span className="text-right">
+                    <span className="mr-auto sm:mr-0 sm:text-right">
                       <span className="tnum block text-[13.5px] font-medium text-ink">
                         {money(invoice.amount - invoice.paidAmount)}
                       </span>
@@ -182,14 +182,14 @@ export default function Portal() {
                 {receipts.rows.map(({ entry, invoice }) => {
                   const back = entry.kind === 'refund' || invoice.type === 'credit_note'
                   return (
-                    <li key={entry.id} className="flex flex-wrap items-center gap-3 px-5 py-3.5 sm:px-6">
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13.5px] font-medium text-ink">{back ? 'Returned to you: ' : ''}{invoice.memo}</span>
+                    <li key={entry.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-3.5 sm:px-6">
+                      <span className="min-w-0 basis-full sm:flex-1 sm:basis-0">
+                        <span className="block text-[13.5px] font-medium text-ink">{back ? 'Returned to you: ' : ''}{invoice.memo}</span>
                         <span className="block text-[12px] text-ink-muted">
                           {mediumDate(entry.paidOn)} · {PAYMENT_METHOD_LABEL[entry.method]} · {entry.number}
                         </span>
                       </span>
-                      <span className="tnum text-[13.5px] font-medium text-ink">{money(entry.amount)}</span>
+                      <span className="tnum mr-auto text-[13.5px] font-medium text-ink sm:mr-0">{money(entry.amount)}</span>
                       <Button size="sm" variant="ghost" icon={<Printer size={14} />} onClick={() => printReceipt(entry, invoice, me, property(invoice.propertyId), state.business)}>
                         Receipt
                       </Button>

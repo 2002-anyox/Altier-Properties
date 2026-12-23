@@ -141,6 +141,11 @@ jobs:
       - name: Setup SQL is current
         run: npm run db:sql -- --check
 
+      # Current is not the same as working. This runs the file, on an empty
+      # database, the way somebody following the deployment guide would.
+      - name: Setup SQL sets up a database
+        run: npm run check:setup
+
       # Every other check bundles the API before running it, which hides the
       # one thing the host does differently: it compiles each file on its own,
       # so a relative import survives into the output exactly as written and

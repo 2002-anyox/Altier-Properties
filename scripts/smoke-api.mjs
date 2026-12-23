@@ -526,6 +526,9 @@ try {
      `and the unit is free from the day they went (${freed?.status}, ${freed?.availableFrom})`)
   ok(typeof afterDeparture.settled?.outstanding === 'number',
      `check-out says what is still owed (${afterDeparture.settled?.outstanding})`)
+  const depositOf = (from) => from.invoices.find((i) => i.bookingId === booking.id && i.type === 'deposit')
+  ok(depositOf(afterArrival)?.paidAmount === 0 && !depositOf(afterDeparture),
+     'and a deposit that was never paid is no longer asked for')
 
   /* ------------------ the bill follows the days spent ---------------- *
    * A stay is priced before anybody has stayed in it. What somebody

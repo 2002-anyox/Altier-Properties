@@ -4,14 +4,14 @@ import { ArrowDownRight, ArrowUpRight } from 'lucide-react'
 import clsx from 'clsx'
 import { Sparkline } from './charts'
 import { itemVariants } from '../lib/motion.js'
-import { useCountUp } from './ui'
 
 export function StatTile({
   label, value, rawValue, format, delta, deltaLabel, deltaGoodWhenUp = true, trend, trendColor, to, footnote, tone = 'default', icon,
 }: {
   label: string
   value: string
-  /** When given, the figure counts up on mount. */
+  /** When given, formatted here. Shown at once: a sum of money that counts
+      up from nothing is a wrong sum until it stops. */
   rawValue?: number
   /** Formatter for the animated figure — keeps compact suffixes correct. */
   format?: (n: number) => string
@@ -25,9 +25,8 @@ export function StatTile({
   tone?: 'default' | 'critical' | 'good' | 'gold'
   icon?: React.ReactNode
 }) {
-  const counted = useCountUp(rawValue ?? 0)
   const display =
-    rawValue === undefined ? value : format ? format(counted) : formatLike(value, counted)
+    rawValue === undefined ? value : format ? format(rawValue) : formatLike(value, rawValue)
 
   const good = delta !== undefined && (delta >= 0) === deltaGoodWhenUp
   const accents = {

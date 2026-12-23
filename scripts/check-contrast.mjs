@@ -110,7 +110,16 @@ for (const [name, selector] of THEMES) {
    to hold against the rail in whichever theme is running. */
 const inverted = tokens('.on-dark {')
 const rails = THEMES.map(([name, sel]) => [name, tokens(sel)['c-surface-rail']])
+/* A "soft" is a ground, not a word: what matters is the text put on it. */
+const isGround = (key) => key.endsWith('-soft')
+const onItsGround = (set, where) => {
+  for (const [key, value] of Object.entries(set)) {
+    if (isGround(key)) needs(`${where} text on --${key}`, set[key.replace(/-soft$/, '-ink')], value, 4.5)
+  }
+}
+onItsGround(inverted, '.on-dark')
 for (const [key, value] of Object.entries(inverted)) {
+  if (isGround(key)) continue
   for (const [name, rail] of rails) needs(`.on-dark --${key} on the ${name} rail`, value, rail, 4.5)
 }
 
@@ -124,7 +133,9 @@ const restored = [
   ['dark', ":root[data-theme='dark'] .on-dark .on-light {", tokens(":root[data-theme='dark'] {")['c-surface-card']],
 ]
 for (const [name, selector, card] of restored) {
+  onItsGround(tokens(selector), `.on-light (${name})`)
   for (const [key, value] of Object.entries(tokens(selector))) {
+    if (isGround(key)) continue
     needs(`.on-light --${key} on the ${name} card`, value, card, 4.5)
   }
 }

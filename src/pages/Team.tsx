@@ -195,7 +195,7 @@ export default function Team() {
               />
             </div>
           ) : (
-            <motion.ul variants={listVariants} initial="hidden" animate="show" className="mt-3 divide-y divide-[rgb(var(--c-border))]">
+            <motion.ul variants={listVariants} initial="initial" animate="animate" className="mt-3 divide-y divide-[rgb(var(--c-border))]">
               {invitations.map((invitation) => (
                 <motion.li
                   key={invitation.id}
@@ -337,8 +337,8 @@ function PlanCard({ seats }: { seats: SeatUsage }) {
 
       {seats.status === 'past_due' && (
         <p className="mt-5 rounded-xl border border-[rgb(var(--c-status-critical)/0.3)] bg-status-critical-soft px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-secondary">
-          This workspace's subscription is overdue. Everything here keeps working,
-          but nobody new can be added until it is settled.
+          This workspace's subscription is overdue. You can read everything, but
+          nothing can be changed until it is settled.
         </p>
       )}
     </Card>

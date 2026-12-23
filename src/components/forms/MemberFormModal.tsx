@@ -145,8 +145,8 @@ export function MemberFormModal({
         )}
 
         <p className="rounded-xl border border-line bg-surface-inset/50 p-3 text-[12px] leading-relaxed text-ink-muted">
-          They can only see and change what this role allows. You can adjust each
-          role under Team &amp; access.
+          They can only see and change what this role allows. Settings has
+          what each role allows.
         </p>
       </div>
     </Modal>

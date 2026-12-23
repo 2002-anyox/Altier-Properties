@@ -201,7 +201,8 @@ const recognised = (invoices: Invoice[]) =>
 
   const s = settleStay(b, [stay, deposit, water], '2026-01-13')
   near(s.credit, 800_000, 'only the nights are refunded — not the deposit, not the water')
-  near(s.outstanding, 1_745_000, 'everything unpaid on the agreement is still counted as owed')
+  near(s.outstanding, 1_445_000, 'what is unpaid is still owed, except a deposit nobody paid for a stay that is over')
+  near(settleStay(booking(), [stay, deposit, water], '2026-01-13').outstanding, 1_745_000, 'which is owed for as long as they live there')
 
   const raised = settlementCharges(b, [stay, deposit, water], '2026-01-13', 9001)
   near(raised.reduce((a, i) => a + i.amount, 0), 800_000, 'the raised documents come to the same figure')

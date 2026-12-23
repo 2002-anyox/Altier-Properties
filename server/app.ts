@@ -191,6 +191,7 @@ export function createApp(db: Db, driver: string) {
       ...property, notes: '', landlordId: null, managementFeePct: 0, price: 0,
       documents: [], occupancyHistory: [], maintenanceNotes: [],
     })),
+    bookings: portfolio.bookings.map((booking) => ({ ...booking, notes: '' })),
     maintenance: portfolio.maintenance.map((job) => ({
       ...job, vendor: '', estimatedCost: 0, actualCost: null,
       timeline: job.timeline.map((e) => ({ ...e, label: e.label.replace(/ · .*$/, '') })),
