@@ -213,6 +213,6 @@ disappear from records.
   validated for colour-vision deficiency against each theme's own surface.
 - Status is always colour **plus** label.
 - Keyboard: ⌘K or `/` opens the command palette, `Esc` closes any overlay, a skip link precedes the
-  rail, and focus is a single 2px gold ring visible on both themes.
+  rail, and focus is a single 2px Azure ring visible on both themes.
 - Layouts are responsive from 360px up; wide tables scroll inside their own container so the page
   body never scrolls horizontally.

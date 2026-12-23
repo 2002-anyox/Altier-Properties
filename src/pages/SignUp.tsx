@@ -75,7 +75,8 @@ export default function SignUp() {
   useEffect(() => { if (shown) errorRef.current?.focus() }, [shown])
 
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-surface px-5 py-10">
+    <div className="on-dark rail-gradient relative isolate flex min-h-[100dvh] items-center justify-center px-5 py-10">
+      <div className="brand-grid pointer-events-none absolute inset-0 -z-10" aria-hidden />
       <motion.div
         initial={{ opacity: 0, y: 14 }}
         animate={{ opacity: 1, y: 0 }}
@@ -87,13 +88,13 @@ export default function SignUp() {
             href="#/"
             onClick={(ev) => { ev.preventDefault(); goTo('#/') }}
             aria-label="Back to the Altier Properties site"
-            className="rounded-2xl bg-surface-rail px-5 py-4 ring-1 ring-white/10 transition-shadow duration-200 hover:ring-white/25"
+            className="rounded-xl px-3 py-2 transition-opacity duration-200 hover:opacity-80"
           >
             <Wordmark />
           </a>
         </div>
 
-        <div className="card card-pad">
+        <div className="on-light card card-pad">
           <h1 className="font-display text-[22px] font-semibold leading-tight text-ink">
             Start your {TRIAL_DAYS}-day trial
           </h1>
@@ -109,7 +110,7 @@ export default function SignUp() {
               'Tenant portals that never take a seat',
             ].map((line) => (
               <li key={line} className="flex items-start gap-2 text-[12.5px] leading-relaxed text-ink-secondary">
-                <Check size={14} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden />
+                <Check size={14} className="mt-0.5 shrink-0 text-accent-ink" aria-hidden />
                 {line}
               </li>
             ))}
@@ -210,7 +211,7 @@ export default function SignUp() {
             <button
               type="button"
               onClick={() => goTo('#/signin')}
-              className="font-medium text-gold-ink underline-offset-2 hover:underline"
+              className="font-medium text-accent-ink underline-offset-2 hover:underline"
             >
               Sign in
             </button>

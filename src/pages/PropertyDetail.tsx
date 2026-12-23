@@ -147,7 +147,7 @@ export default function PropertyDetail() {
             <PropertyImage seed={property.photoSeed} type={property.type} className="h-full" rounded="" />
             <div className="absolute left-4 top-4 flex flex-wrap gap-2">
               <StatusChip status={property.status} onImage />
-              <Chip className="bg-navy-950/75 text-white ring-1 ring-white/15 backdrop-blur-sm">
+              <Chip className="bg-obsidian-950/75 text-white ring-1 ring-white/15 backdrop-blur-sm">
                 {property.mode === 'short_stay' ? 'Short stay' : property.mode === 'rental' ? 'Open-ended rental' : 'Fixed-term lease'}
               </Chip>
             </div>
@@ -164,7 +164,7 @@ export default function PropertyDetail() {
             <Fact icon={<BedDouble size={15} />} label="Bedrooms" value={property.bedrooms || '—'} />
             <Fact icon={<Bath size={15} />} label="Bathrooms" value={property.bathrooms || '—'} />
             <Fact icon={<Maximize2 size={15} />} label="Floor area" value={property.sizeSqm ? `${property.sizeSqm} m²` : '—'} />
-            <Fact icon={<Users size={15} />} label="Owned by" value={landlord ? <Link to={`/clients/${landlord.id}`} className="hover:text-gold-text">{landlord.name}</Link> : 'Us'} />
+            <Fact icon={<Users size={15} />} label="Owned by" value={landlord ? <Link to={`/clients/${landlord.id}`} className="hover:text-accent-text">{landlord.name}</Link> : 'Us'} />
           </div>
         </Card>
 
@@ -172,7 +172,7 @@ export default function PropertyDetail() {
           <Card className="card-pad">
             <p className="text-[12.5px] font-medium text-ink-secondary">Assigned manager</p>
             <div className="mt-3 flex items-center gap-3">
-              <Avatar name={manager?.name ?? '—'} size={42} tone="navy" />
+              <Avatar name={manager?.name ?? '—'} size={42} tone="obsidian" />
               <div className="min-w-0">
                 <p className="truncate text-[14px] font-medium text-ink">{manager?.name ?? 'Nobody assigned'}</p>
                 <p className="truncate text-[12px] text-ink-muted">{manager?.title}</p>
@@ -189,9 +189,9 @@ export default function PropertyDetail() {
             {current && currentClient ? (
               <div className="mt-3">
                 <Link to={`/clients/${currentClient.id}`} className="group flex items-center gap-3">
-                  <Avatar name={currentClient.name} size={38} tone="gold" />
+                  <Avatar name={currentClient.name} size={38} tone="accent" />
                   <div className="min-w-0">
-                    <p className="truncate text-[14px] font-medium text-ink group-hover:text-gold-text">{currentClient.name}</p>
+                    <p className="truncate text-[14px] font-medium text-ink group-hover:text-accent-text">{currentClient.name}</p>
                     <p className="truncate text-[12px] text-ink-muted">{current.reference} · {current.mode === 'short_stay' ? 'Short stay' : current.mode === 'rental' ? 'Open-ended rental' : 'Fixed-term lease'}</p>
                   </div>
                 </Link>
@@ -220,7 +220,7 @@ export default function PropertyDetail() {
                         <Meter
                           value={Math.max(0, Math.min(rentCovered, 90))}
                           max={90}
-                          tone={rentCovered < 0 ? 'critical' : rentCovered < 14 ? 'gold' : 'good'}
+                          tone={rentCovered < 0 ? 'critical' : rentCovered < 14 ? 'accent' : 'good'}
                           label="Days of rent remaining before the tenancy lapses"
                         />
                         <p className="mt-1.5 text-[11.5px] text-ink-muted">
@@ -249,7 +249,7 @@ export default function PropertyDetail() {
                         <Meter
                           value={Math.max(0, daysBetween(current.start, iso(TODAY)))}
                           max={Math.max(1, current.end ? daysBetween(current.start, current.end) : 365)}
-                          tone="gold"
+                          tone="accent"
                           label="Proportion of the term elapsed"
                         />
                       </div>
@@ -269,7 +269,7 @@ export default function PropertyDetail() {
                         : 'Not being let, so it is left out of availability.'}
                 </p>
                 {property.availableFrom && daysBetween(iso(TODAY), property.availableFrom) > 0 && (
-                  <Chip className="bg-gold-soft text-gold-ink">Available from {shortDate(property.availableFrom)}</Chip>
+                  <Chip className="bg-accent-soft text-accent-ink">Available from {shortDate(property.availableFrom)}</Chip>
                 )}
               </div>
             )}
@@ -291,7 +291,7 @@ export default function PropertyDetail() {
               <ul className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {property.amenities.map((a) => (
                   <li key={a} className="flex items-center gap-2 text-[13px] text-ink-secondary">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-gold-soft text-gold-ink"><Check size={12} strokeWidth={3} /></span>
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent-ink"><Check size={12} strokeWidth={3} /></span>
                     {a}
                   </li>
                 ))}
@@ -356,7 +356,7 @@ export default function PropertyDetail() {
                 }))].map((row, i, arr) => (
                   <li key={row.key} className="relative flex gap-4 pb-5 last:pb-0">
                     <span className="relative flex flex-col items-center">
-                      <span className={cx('mt-1 h-2.5 w-2.5 shrink-0 rounded-full ring-4 ring-[rgb(var(--c-surface-card))]', row.status === 'in_progress' ? 'bg-gold' : row.status === 'upcoming' ? 'bg-status-info' : 'bg-line-strong')} />
+                      <span className={cx('mt-1 h-2.5 w-2.5 shrink-0 rounded-full ring-4 ring-[rgb(var(--c-surface-card))]', row.status === 'in_progress' ? 'bg-accent' : row.status === 'upcoming' ? 'bg-status-info' : 'bg-line-strong')} />
                       {i < arr.length - 1 && <span className="mt-1 w-px flex-1 bg-line" />}
                     </span>
                     <div className="min-w-0 flex-1 pb-1">

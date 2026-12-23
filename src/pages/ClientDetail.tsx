@@ -119,7 +119,7 @@ export default function ClientDetail() {
       <div className="grid gap-4 lg:grid-cols-4">
         <Card className="card-pad lg:col-span-1">
           <div className="flex items-center gap-3">
-            <Avatar name={client.name} size={52} tone="navy" />
+            <Avatar name={client.name} size={52} tone="obsidian" />
             <div className="min-w-0">
               <p className="truncate text-[15px] font-semibold text-ink">{client.name}</p>
               <p className="mt-0.5 text-[12px] capitalize text-ink-muted">{client.status}</p>
@@ -148,7 +148,7 @@ export default function ClientDetail() {
             <p className="tnum mt-2 truncate text-[22px] xl:text-[25px] font-semibold leading-none text-ink">{reliability === null ? '—' : `${reliability.toFixed(0)}%`}</p>
             {reliability === null
               ? <p className="mt-2 text-[12px] text-ink-muted">Nothing has fallen due yet</p>
-              : <Meter className="mt-3" value={reliability} tone={reliability > 90 ? 'good' : reliability > 70 ? 'gold' : 'critical'} label="Paid on time" />}
+              : <Meter className="mt-3" value={reliability} tone={reliability > 90 ? 'good' : reliability > 70 ? 'accent' : 'critical'} label="Paid on time" />}
           </motion.div>
         </motion.div>}
       </div>
@@ -187,7 +187,7 @@ export default function ClientDetail() {
                     return (
                       <li key={p!.id} className="flex flex-wrap items-center gap-3 px-5 py-3.5 sm:px-6">
                         <Link to={`/properties/${p!.id}`} className="min-w-0 flex-1">
-                          <span className="block truncate text-[13.5px] font-medium text-ink hover:text-gold-text">{p!.name}</span>
+                          <span className="block truncate text-[13.5px] font-medium text-ink hover:text-accent-text">{p!.name}</span>
                           <span className="block truncate text-[12px] text-ink-muted">
                             {p!.address.district} · {money(p!.price)}{p!.mode === 'short_stay' ? '/night' : '/month'} asking
                           </span>
@@ -252,7 +252,7 @@ export default function ClientDetail() {
             <ul className="mt-3 divide-y divide-[rgb(var(--c-border))]">
               {owns.map((p) => (
                 <li key={p.id} className="flex items-center gap-3 px-5 py-3 sm:px-6">
-                  <Link to={`/properties/${p.id}`} className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-ink hover:text-gold-text">{p.name}</Link>
+                  <Link to={`/properties/${p.id}`} className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-ink hover:text-accent-text">{p.name}</Link>
                   <span className="text-[12.5px] text-ink-muted">{p.managementFeePct}% fee</span>
                   <StatusChip status={p.status} />
                 </li>
@@ -286,15 +286,15 @@ export default function ClientDetail() {
                         <tr key={b.id} {...pressable(() => navigate(`/bookings?booking=${b.id}`), `Open ${b.reference}`)} className="cursor-pointer transition-colors hover:bg-surface-inset/60">
                           <td className="px-5 py-3 font-medium text-ink sm:px-6">{b.reference}</td>
                           <td className="px-4 py-3">
-                            <Link to={`/properties/${b.propertyId}`} className="text-ink-secondary hover:text-gold-text">{p?.name}</Link>
+                            <Link to={`/properties/${b.propertyId}`} className="text-ink-secondary hover:text-accent-text">{p?.name}</Link>
                           </td>
                           <td className="px-4 py-3 text-ink-secondary">{b.mode === 'short_stay' ? 'Short stay' : b.mode === 'rental' ? 'Open-ended rental' : 'Fixed-term lease'}</td>
                           <td className="px-4 py-3 text-ink-secondary">
-                            {shortDate(b.start)} – {b.end ? shortDate(b.end) : <span className="text-gold-text">open-ended</span>}
+                            {shortDate(b.start)} – {b.end ? shortDate(b.end) : <span className="text-accent-text">open-ended</span>}
                           </td>
                           <td className="px-4 py-3">
                             <Chip className={
-                              b.status === 'in_progress' ? 'bg-gold-soft text-gold-ink'
+                              b.status === 'in_progress' ? 'bg-accent-soft text-accent-ink'
                                 : b.status === 'upcoming' ? 'bg-status-info-soft text-status-info-ink'
                                   : b.status === 'cancelled' ? 'bg-status-critical-soft text-status-critical-ink'
                                     : 'bg-surface-inset text-ink-secondary'
@@ -363,7 +363,7 @@ export default function ClientDetail() {
                   <span className="relative flex flex-col items-center">
                     <span className={cx(
                       'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ring-4 ring-[rgb(var(--c-surface-card))]',
-                      c.direction === 'inbound' ? 'bg-gold-soft text-gold-ink' : 'bg-surface-inset text-ink-secondary',
+                      c.direction === 'inbound' ? 'bg-accent-soft text-accent-ink' : 'bg-surface-inset text-ink-secondary',
                     )}>
                       {c.channel === 'call' ? <Phone size={13} /> : c.channel === 'note' ? <NotebookPen size={13} /> : c.channel === 'sms' ? <MessageSquare size={13} /> : <Mail size={13} />}
                     </span>

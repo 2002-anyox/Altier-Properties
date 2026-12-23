@@ -133,10 +133,10 @@ export default function Properties() {
             icon={<SlidersHorizontal size={15} />}
             onClick={() => setFiltersOpen((v) => !v)}
             aria-expanded={filtersOpen}
-            className={cx(activeFilters > 0 && 'border-gold text-gold-text')}
+            className={cx(activeFilters > 0 && 'border-accent text-accent-text')}
           >
             Filters
-            {activeFilters > 0 && <span className="tnum ml-0.5 rounded-full bg-gold px-1.5 text-[11px] font-bold text-white">{activeFilters}</span>}
+            {activeFilters > 0 && <span className="tnum ml-0.5 rounded-full bg-accent-strong px-1.5 text-[11px] font-bold text-white">{activeFilters}</span>}
           </Button>
           <Select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} aria-label="Sort properties" className="w-auto min-w-[164px]">
             <option value="name">Sort: name</option>
@@ -330,7 +330,7 @@ function ListView({ properties, team }: { properties: Property[]; team: Array<{ 
                   <Link to={`/properties/${p.id}`} className="flex items-center gap-3">
                     <PropertyImage seed={p.photoSeed} type={p.type} className="h-10 w-14 shrink-0" rounded="rounded-lg" />
                     <span className="min-w-0">
-                      <span className="block truncate font-medium text-ink group-hover:text-gold-text">{p.name}</span>
+                      <span className="block truncate font-medium text-ink group-hover:text-accent-text">{p.name}</span>
                       <span className="block text-[11.5px] text-ink-muted">{p.code} · {p.bedrooms > 0 ? `${p.bedrooms} bed · ` : ''}{p.sizeSqm} m²</span>
                     </span>
                   </Link>

@@ -19,7 +19,7 @@ import { EASE } from '../lib/motion.js'
  * The front door
  *
  * Everything here is the app's own vocabulary: the same tokens, the same
- * radii, Fraunces over Inter, one gold accent used sparingly, and the
+ * radii, Plus Jakarta Sans over Inter, Azure used sparingly, and the
  * eight-pixel rise on the one easing curve. A landing page that looks
  * like a different product than the one behind it is a promise broken
  * before anybody has signed in.
@@ -267,14 +267,14 @@ export default function Landing() {
 
       {/* ------------------------- navigation ------------------------ */}
       {/* The bar stays dark once it lifts off the hero. The app's own
-          `glass` is built on the card surface, which is ivory in light
+          `glass` is built on the card surface, which is white in light
           mode — and every colour in this nav is drawn for a dark ground,
-          so it took the wordmark and "Sign In" down to ivory-on-ivory. */}
+          so it took the wordmark and "Sign In" down to white-on-white. */}
       <header
         className={cx(
           'fixed inset-x-0 top-0 z-50 transition-[background-color,box-shadow,border-color,backdrop-filter] duration-300 ease-premium',
           scrolled
-            ? 'border-b border-white/10 bg-navy-950/85 shadow-card backdrop-blur-md backdrop-saturate-150'
+            ? 'border-b border-white/10 bg-obsidian-950/95 shadow-card backdrop-blur-md backdrop-saturate-150'
             : 'border-b border-transparent bg-transparent',
         )}
       >
@@ -306,7 +306,7 @@ export default function Landing() {
             </button>
             <button
               onClick={startFree}
-              className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-gold px-4 text-[13.5px] font-semibold text-navy-950 shadow-card transition-[background-color,transform] duration-200 hover:bg-gold-strong active:scale-[0.985] sm:h-9"
+              className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-accent px-4 text-[13.5px] font-semibold text-white shadow-card transition-[background-color,transform] duration-200 hover:bg-accent-strong active:scale-[0.985] sm:h-9"
             >
               Start Free
             </button>
@@ -332,7 +332,7 @@ export default function Landing() {
         <div className="fixed inset-0 z-[60] lg:hidden">
           <motion.div
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.18 }}
-            className="absolute inset-0 bg-navy-950/70 backdrop-blur-sm"
+            className="absolute inset-0 bg-obsidian-950/70 backdrop-blur-sm"
             onClick={() => setMenuOpen(false)}
           />
           <motion.div
@@ -364,7 +364,7 @@ export default function Landing() {
             </ul>
             <div className="grid gap-2 border-t border-line p-2 pt-3">
               <button onClick={signIn} className="h-10 rounded-xl border border-line text-[14px] font-medium text-ink hover:bg-surface-inset">Sign In</button>
-              <button onClick={startFree} className="h-10 rounded-xl bg-navy-900 text-[14px] font-semibold text-[rgb(var(--c-text-onrail))] dark:bg-gold dark:text-navy-950">Start Free</button>
+              <button onClick={startFree} className="h-10 rounded-xl bg-accent text-[14px] font-semibold text-white">Start Free</button>
             </div>
           </motion.div>
         </div>
@@ -373,13 +373,7 @@ export default function Landing() {
       <main id="main" tabIndex={-1}>
         {/* ---------------------------- hero --------------------------- */}
         <section id="top" tabIndex={-1} className="on-dark rail-gradient relative overflow-hidden bg-surface-rail pb-20 pt-[104px] sm:pb-28 sm:pt-[128px]">
-          {/* A single warm bloom behind the headline — the same one the
-              nav rail carries, so the two read as one surface. */}
-          <div
-            className="pointer-events-none absolute inset-x-0 top-0 h-[520px] opacity-70"
-            style={{ background: 'radial-gradient(60% 55% at 50% 0%, rgb(203 168 95 / 0.16), transparent 70%)' }}
-            aria-hidden
-          />
+          <div className="brand-grid pointer-events-none absolute inset-x-0 top-0 h-[620px]" aria-hidden />
           <div className="relative mx-auto w-full max-w-6xl px-5 sm:px-8">
             <motion.div
               initial={{ opacity: 0, y: 12 }}
@@ -387,17 +381,17 @@ export default function Landing() {
               transition={{ duration: 0.5, ease: EASE }}
               className="mx-auto max-w-3xl text-center"
             >
-              <span className="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/[0.06] px-3.5 py-1.5 text-[12px] font-medium text-[rgb(var(--c-text-onrail-muted))]">
-                <span className="h-1.5 w-1.5 rounded-full bg-gold" aria-hidden />
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/[0.14] bg-white/[0.06] px-3.5 py-1.5 text-[12px] font-medium text-[rgb(var(--c-text-onrail-muted))]">
+                <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden />
                 Built for landlords, agencies and short-stay hosts
               </span>
 
               <h1 className="mt-6 font-display text-[38px] font-semibold leading-[1.06] tracking-[-0.02em] text-[rgb(var(--c-text-onrail))] sm:text-[56px] lg:text-[68px]">
                 Property management,{' '}
-                <span className="relative whitespace-nowrap text-gold-text">
+                <span className="relative whitespace-nowrap text-accent-text">
                   elevated.
                   <motion.span
-                    className="absolute inset-x-0 -bottom-1.5 h-px gold-rule"
+                    className="absolute inset-x-0 -bottom-1.5 h-px accent-rule"
                     initial={{ scaleX: 0, opacity: 0 }}
                     animate={{ scaleX: 1, opacity: 1 }}
                     transition={{ duration: 0.7, ease: EASE, delay: 0.35 }}
@@ -416,7 +410,7 @@ export default function Landing() {
               <div className="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
                 <button
                   onClick={startFree}
-                  className="group inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-gold px-7 text-[15px] font-semibold text-navy-950 shadow-lift transition-[background-color,transform] duration-200 hover:bg-gold-strong active:scale-[0.985] sm:w-auto"
+                  className="group inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent px-7 text-[15px] font-semibold text-white transition-[background-color,transform] duration-200 hover:bg-accent-strong active:scale-[0.985] sm:w-auto"
                 >
                   Start Managing Properties
                   <ArrowRight size={16} className="transition-transform duration-300 ease-premium group-hover:translate-x-0.5" />
@@ -424,7 +418,7 @@ export default function Landing() {
                 <a
                   href="#features"
                   onClick={scrollTo('features')}
-                  className="inline-flex h-12 w-full items-center justify-center rounded-xl border border-white/18 px-7 text-[15px] font-medium text-[rgb(var(--c-text-onrail))] transition-colors duration-200 hover:border-white/35 hover:bg-white/[0.06] sm:w-auto"
+                  className="inline-flex h-12 w-full items-center justify-center rounded-xl border border-white/25 px-7 text-[15px] font-medium text-[rgb(var(--c-text-onrail))] transition-colors duration-200 hover:border-white/35 hover:bg-white/[0.06] sm:w-auto"
                 >
                   Explore Features
                 </a>
@@ -442,7 +436,7 @@ export default function Landing() {
               transition={{ duration: 0.7, ease: EASE, delay: 0.15 }}
               className="relative mx-auto mt-14 max-w-5xl sm:mt-16"
             >
-              <div className="absolute -inset-x-6 -bottom-6 -top-3 rounded-[2rem] bg-white/[0.04] blur-xl" aria-hidden />
+              <div className="absolute -inset-x-6 -bottom-6 -top-3 rounded-2xl bg-white/[0.04] blur-xl" aria-hidden />
               <Frame label="Altier Properties: Dashboard" className="relative">
                 <DashboardPreview />
               </Frame>
@@ -454,8 +448,8 @@ export default function Landing() {
         <section id="product" tabIndex={-1} className="scroll-mt-24 border-b border-line bg-surface py-20 sm:py-28">
           <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
             <Reveal className="mx-auto max-w-2xl text-center">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-ink">Why it is worth it</p>
-              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[38px]">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.15em] text-accent-ink">Why it is worth it</p>
+              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[38px]">
                 What changes when everything is in one place.
               </h2>
               <p className="mt-4 text-[15px] leading-relaxed text-ink-secondary">
@@ -470,7 +464,7 @@ export default function Landing() {
               {OUTCOMES.map((o) => (
                 <motion.li key={o.value} variants={revealItem} className="card card-pad">
                   <p className="font-display text-[22px] font-semibold leading-none text-ink">{o.value}</p>
-                  <p className="mt-2 text-[12px] font-semibold uppercase tracking-[0.1em] text-gold-ink">{o.label}</p>
+                  <p className="mt-2 text-[12px] font-semibold uppercase tracking-[0.1em] text-accent-ink">{o.label}</p>
                   <p className="mt-3.5 text-[13.5px] leading-relaxed text-ink-secondary">{o.body}</p>
                 </motion.li>
               ))}
@@ -482,8 +476,8 @@ export default function Landing() {
         <section id="features" tabIndex={-1} className="scroll-mt-24 bg-surface py-20 sm:py-28">
           <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
             <Reveal className="max-w-2xl">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-ink">Everything in one place</p>
-              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[38px]">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.15em] text-accent-ink">Everything in one place</p>
+              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[38px]">
                 Everything the portfolio asks of you, in one place.
               </h2>
             </Reveal>
@@ -495,8 +489,8 @@ export default function Landing() {
                   variants={revealItem}
                   className="card card-pad group relative overflow-hidden transition-[border-color,box-shadow,transform] duration-300 ease-premium hover:-translate-y-0.5 hover:border-line-strong hover:shadow-lift"
                 >
-                  <span className="absolute inset-x-5 top-0 h-px gold-rule opacity-0 transition-opacity duration-300 group-hover:opacity-100" aria-hidden />
-                  <span className="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gold-soft text-gold-ink">
+                  <span className="absolute inset-x-5 top-0 h-px accent-rule opacity-0 transition-opacity duration-300 group-hover:opacity-100" aria-hidden />
+                  <span className="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-accent-soft text-accent-ink">
                     <Icon size={18} aria-hidden />
                   </span>
                   <h3 className="text-[15px] font-semibold text-ink">{title}</h3>
@@ -512,8 +506,8 @@ export default function Landing() {
           <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
             <div className="grid gap-12 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-16">
               <Reveal>
-                <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-ink">How it works</p>
-                <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[38px]">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.15em] text-accent-ink">How it works</p>
+                <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[38px]">
                   Set up in an afternoon.
                 </h2>
                 <p className="mt-4 max-w-md text-[15px] leading-relaxed text-ink-secondary">
@@ -523,7 +517,7 @@ export default function Landing() {
                 </p>
                 <button
                   onClick={startFree}
-                  className="group mt-8 inline-flex h-11 items-center gap-2 rounded-xl bg-navy-900 px-6 text-[14px] font-semibold text-[rgb(var(--c-text-onrail))] shadow-card transition-[background-color,transform] duration-200 hover:bg-navy-800 active:scale-[0.985] dark:bg-gold dark:text-navy-950 dark:hover:bg-gold-strong"
+                  className="group mt-8 inline-flex h-11 items-center gap-2 rounded-xl bg-accent px-6 text-[14px] font-semibold text-white transition-[background-color,transform] duration-200 hover:bg-accent-strong active:scale-[0.985]"
                 >
                   Create your workspace
                   <ArrowRight size={15} className="transition-transform duration-300 ease-premium group-hover:translate-x-0.5" />
@@ -534,7 +528,7 @@ export default function Landing() {
                 <span className="absolute bottom-6 left-[19px] top-6 w-px bg-line" aria-hidden />
                 {STEPS.map((step, i) => (
                   <Reveal key={step.title} as="li" delay={i * 0.06} className="relative flex gap-5 pb-7 last:pb-0">
-                    <span className="relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-surface-card font-display text-[15px] font-semibold text-gold-ink shadow-card">
+                    <span className="relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-surface-card font-display text-[15px] font-semibold text-accent-ink shadow-card">
                       {i + 1}
                     </span>
                     <div className="pt-1.5">
@@ -552,8 +546,8 @@ export default function Landing() {
         <section className="bg-surface py-20 sm:py-28">
           <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
             <Reveal className="mx-auto max-w-2xl text-center">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-ink">A look inside</p>
-              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[38px]">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.15em] text-accent-ink">A look inside</p>
+              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[38px]">
                 The screens you will use every day.
               </h2>
             </Reveal>
@@ -626,14 +620,14 @@ export default function Landing() {
         <section className="on-dark relative overflow-hidden border-y border-line bg-surface-rail py-20 sm:py-28">
           <div
             className="pointer-events-none absolute inset-0 opacity-60"
-            style={{ background: 'radial-gradient(70% 60% at 20% 0%, rgb(203 168 95 / 0.12), transparent 65%)' }}
+            style={{ background: 'radial-gradient(70% 60% at 20% 0%, rgb(0 122 255 / 0.12), transparent 65%)' }}
             aria-hidden
           />
           <div className="relative mx-auto w-full max-w-6xl px-5 sm:px-8">
             <div className="grid items-center gap-12 lg:grid-cols-2 lg:gap-16">
               <Reveal>
-                <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-text">Your workspace</p>
-                <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.015em] text-[rgb(var(--c-text-onrail))] sm:text-[38px]">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.15em] text-accent-text">Your workspace</p>
+                <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.02em] text-[rgb(var(--c-text-onrail))] sm:text-[38px]">
                   Your data is isolated by the database itself.
                 </h2>
                 <p className="mt-5 text-[15px] leading-relaxed text-[rgb(var(--c-text-onrail-muted))]">
@@ -662,7 +656,7 @@ export default function Landing() {
                     variants={revealItem}
                     className="rounded-2xl border border-white/10 bg-white/[0.04] p-5 transition-colors duration-300 hover:border-white/20 hover:bg-white/[0.07]"
                   >
-                    <span className="mb-3.5 inline-flex h-9 w-9 items-center justify-center rounded-xl bg-gold/15 text-gold-text">
+                    <span className="mb-3.5 inline-flex h-9 w-9 items-center justify-center rounded-xl bg-accent/15 text-accent-text">
                       <Icon size={17} aria-hidden />
                     </span>
                     <h3 className="text-[14px] font-semibold text-[rgb(var(--c-text-onrail))]">{title}</h3>
@@ -678,8 +672,8 @@ export default function Landing() {
         <section id="pricing" tabIndex={-1} className="scroll-mt-24 bg-surface py-20 sm:py-28">
           <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
             <Reveal className="mx-auto max-w-2xl text-center">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-ink">Pricing</p>
-              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[38px]">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.15em] text-accent-ink">Pricing</p>
+              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[38px]">
                 Plans by team size, not by property.
               </h2>
               <p className="mt-4 text-[15px] leading-relaxed text-ink-secondary">
@@ -709,7 +703,7 @@ export default function Landing() {
               <ul className="mt-4 grid gap-x-8 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
                 {INCLUDED.map((line) => (
                   <li key={line} className="flex gap-2.5 text-[13.5px] leading-relaxed text-ink-secondary">
-                    <Check size={15} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden />
+                    <Check size={15} className="mt-0.5 shrink-0 text-accent-ink" aria-hidden />
                     <span>{line}</span>
                   </li>
                 ))}
@@ -720,7 +714,7 @@ export default function Landing() {
               <p className="mt-8 text-center text-[12.5px] leading-relaxed text-ink-muted">
                 Every workspace is free for {TRIAL_DAYS} days, with no card.
                 {CONTACT_EMAIL
-                  ? <> Then tell us the plan you want and we agree the price: <a className="font-medium text-gold-ink underline-offset-2 hover:underline" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.</>
+                  ? <> Then tell us the plan you want and we agree the price: <a className="font-medium text-accent-ink underline-offset-2 hover:underline" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.</>
                   : ' Your records stay readable after that, and you choose a plan to carry on.'}
               </p>
             </Reveal>
@@ -731,8 +725,8 @@ export default function Landing() {
         <section id="faq" tabIndex={-1} className="scroll-mt-24 border-t border-line bg-surface py-20 sm:py-28">
           <div className="mx-auto w-full max-w-3xl px-5 sm:px-8">
             <Reveal className="text-center">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-ink">Questions</p>
-              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[38px]">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.15em] text-accent-ink">Questions</p>
+              <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[38px]">
                 Before you start.
               </h2>
             </Reveal>
@@ -741,7 +735,7 @@ export default function Landing() {
               {FAQ.map((item, i) => (
                 <Reveal key={item.q} delay={Math.min(i * 0.04, 0.16)}>
                   <details className="group py-1">
-                    <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-4 text-left text-[14.5px] font-medium text-ink transition-colors hover:text-gold-ink [&::-webkit-details-marker]:hidden">
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-4 text-left text-[14.5px] font-medium text-ink transition-colors hover:text-accent-ink [&::-webkit-details-marker]:hidden">
                       {item.q}
                       <ChevronDown
                         size={17}
@@ -763,9 +757,15 @@ export default function Landing() {
         <section className="on-dark relative overflow-hidden bg-surface-rail py-24 sm:py-32">
           <div
             className="pointer-events-none absolute inset-0"
-            style={{ background: 'radial-gradient(55% 70% at 50% 110%, rgb(203 168 95 / 0.20), transparent 70%)' }}
+            style={{ background: 'radial-gradient(55% 70% at 50% 110%, rgb(0 122 255 / 0.20), transparent 70%)' }}
             aria-hidden
           />
+          {/* The angled cut, silver and Azure. Hidden where there is no
+              margin for it, rather than run behind the words. */}
+          <div className="pointer-events-none absolute inset-y-0 right-0 hidden w-[180px] xl:block" aria-hidden>
+            <span className="brand-slant absolute -bottom-6 right-[92px] h-[46%] w-9 bg-[#CCD0CF]" />
+            <span className="brand-slant absolute -bottom-6 right-[24px] h-[78%] w-9 bg-accent" />
+          </div>
           <Reveal className="relative mx-auto w-full max-w-3xl px-5 text-center sm:px-8">
             <h2 className="font-display text-[32px] font-semibold leading-[1.1] tracking-[-0.02em] text-[rgb(var(--c-text-onrail))] sm:text-[46px]">
               Bring every property into focus.
@@ -776,7 +776,7 @@ export default function Landing() {
             </p>
             <button
               onClick={startFree}
-              className="group mt-10 inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-gold px-8 text-[15px] font-semibold text-navy-950 shadow-lift transition-[background-color,transform] duration-200 hover:bg-gold-strong active:scale-[0.985]"
+              className="group mt-10 inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-accent px-8 text-[15px] font-semibold text-white transition-[background-color,transform] duration-200 hover:bg-accent-strong active:scale-[0.985]"
             >
               Get Started with Altier Properties
               <ArrowRight size={16} className="transition-transform duration-300 ease-premium group-hover:translate-x-0.5" />

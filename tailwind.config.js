@@ -28,20 +28,17 @@ export default {
           onrail: rgb('--c-text-onrail'),
           onrailmuted: rgb('--c-text-onrail-muted'),
         },
-        gold: {
-          /* Fills, rules and the focus ring — non-text, 3:1 is the bar. */
+        accent: {
+          /* System Azure: fills, rules and the focus ring. 3:1 is the bar. */
           DEFAULT: rgb('--c-accent'),
-          /* Words. 4.5:1 on every surface, and it flips inside .on-dark. */
+          /* Words. 4.5:1 on every surface, and it lightens inside .on-dark. */
           text: rgb('--c-accent-text'),
           soft: rgb('--c-accent-soft'),
+          /* Hover, and any fill carrying white words smaller than 13px. */
           strong: rgb('--c-accent-strong'),
           ink: rgb('--c-accent-ink'),
         },
-        navy: {
-          50: '#F2F5F9', 100: '#E2E8F0', 200: '#C4CEDC', 300: '#93A0AF',
-          400: '#6B7889', 500: '#4A5768', 600: '#33404F', 700: '#24303F',
-          800: '#1A2432', 850: '#131C27', 900: '#0F1620', 950: '#0A0F17',
-        },
+        obsidian: { 700: '#334155', 800: '#1E293B', 900: '#0F172A', 950: '#0B1222' },
         /* Three values per status: the fill behind a bar or stripe, the
            soft ground of a chip, and the ink that goes on either. The
            `-soft` classes were being used in eight places and had never
@@ -56,13 +53,14 @@ export default {
         },
       },
       fontFamily: {
-        display: ['Fraunces', 'Georgia', 'Times New Roman', 'serif'],
-        sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
+        display: ['Plus Jakarta Sans Variable', 'Plus Jakarta Sans', 'system-ui', 'sans-serif'],
+        sans: ['Inter Variable', 'Inter', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
       },
-      borderRadius: { xl: '0.875rem', '2xl': '1.125rem', '3xl': '1.5rem' },
+      /* 8px for controls, 12px for cards and dialogs, and nothing rounder. */
+      borderRadius: { lg: '0.375rem', xl: '0.5rem', '2xl': '0.75rem', '3xl': '0.75rem' },
       boxShadow: {
-        card: '0 1px 2px rgb(var(--c-shadow) / 0.05), 0 8px 24px -12px rgb(var(--c-shadow) / 0.18)',
-        lift: '0 2px 4px rgb(var(--c-shadow) / 0.06), 0 18px 40px -16px rgb(var(--c-shadow) / 0.28)',
+        card: '0 1px 2px rgb(var(--c-shadow) / 0.05), 0 4px 12px -8px rgb(var(--c-shadow) / 0.10)',
+        lift: '0 2px 4px rgb(var(--c-shadow) / 0.06), 0 16px 32px -16px rgb(var(--c-shadow) / 0.22)',
         rail: '0 24px 60px -24px rgb(var(--c-shadow) / 0.55)',
         inset: 'inset 0 1px 0 rgb(255 255 255 / 0.04)',
       },

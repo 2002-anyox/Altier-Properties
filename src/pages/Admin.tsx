@@ -12,7 +12,7 @@ import { admin, type AdminOrganization } from '../lib/api.js'
 
 const PLAN_CHIP: Record<string, string> = {
   starter: 'bg-surface-inset text-ink-secondary',
-  professional: 'bg-gold-soft text-gold-ink',
+  professional: 'bg-accent-soft text-accent-ink',
   enterprise: 'bg-status-info-soft text-status-info-ink',
 }
 

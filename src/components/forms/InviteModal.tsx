@@ -116,8 +116,8 @@ export function InviteModal({
     >
       {full && !link ? (
         <div className="grid gap-4">
-          <div className="rounded-2xl border border-gold/30 bg-gold-soft/60 p-4">
-            <span className="flex items-center gap-2 text-[13px] font-semibold text-gold-ink">
+          <div className="rounded-2xl border border-accent/30 bg-accent-soft/60 p-4">
+            <span className="flex items-center gap-2 text-[13px] font-semibold text-accent-ink">
               <Sparkles size={15} /> Your plan is full
             </span>
             <p className="mt-2 text-[12.5px] leading-relaxed text-ink-secondary">
@@ -208,7 +208,7 @@ export function InviteModal({
                   >
                     <input
                       type="checkbox"
-                      className="h-4 w-4 accent-[rgb(var(--c-gold))]"
+                      className="h-4 w-4 accent-[rgb(var(--c-accent))]"
                       checked={properties.includes(p.id)}
                       onChange={() => setProperties((ids) =>
                         ids.includes(p.id) ? ids.filter((x) => x !== p.id) : [...ids, p.id])}
@@ -226,12 +226,12 @@ export function InviteModal({
               ref={said}
               role="alert"
               className={upgrade
-                ? 'rounded-2xl border border-gold/30 bg-gold-soft/60 p-4'
+                ? 'rounded-2xl border border-accent/30 bg-accent-soft/60 p-4'
                 : 'text-[12.5px] leading-relaxed text-status-critical-ink'}
             >
               {upgrade ? (
                 <>
-                  <span className="flex items-center gap-2 text-[13px] font-semibold text-gold-ink">
+                  <span className="flex items-center gap-2 text-[13px] font-semibold text-accent-ink">
                     <Sparkles size={15} /> This plan is full
                   </span>
                   <p className="mt-2 text-[12.5px] leading-relaxed text-ink-secondary">{problem}</p>

@@ -90,10 +90,9 @@ export function Topbar() {
                   initial={{ scale: 0 }}
                   animate={{ scale: 1 }}
                   transition={spring}
-                  /* Navy on gold, not white on gold: 11px bold is not "large" text,
-                     so it owes 4.5:1, and white on the brand gold is 3.77:1.
-                     Navy is 5.09:1 and reads as a stamp rather than a blot. */
-                  className="tnum absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-gold px-1 text-[11px] font-bold leading-none text-navy-950"
+                  /* The deeper Azure: white at 11px owes 4.5:1, and is 4.0:1 on
+                     the lighter one. */
+                  className="tnum absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent-strong px-1 text-[11px] font-bold leading-none text-white"
                 >
                   {unread.length > 9 ? '9+' : unread.length}
                 </motion.span>
@@ -126,7 +125,7 @@ export function Topbar() {
                         <li key={n.id}>
                           <button
                             onClick={() => { if (!n.read) markNotifications([n.id], 'read'); setBellOpen(false); navigate(linkFor(n.entity)) }}
-                            className={cx('flex w-full gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-inset', !n.read && 'bg-gold-soft/30')}
+                            className={cx('flex w-full gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-inset', !n.read && 'bg-accent-soft/30')}
                           >
                             <span className={cx('mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', PRIORITY_DOT[n.priority])} aria-hidden />
                             <span className="min-w-0 flex-1">
@@ -161,7 +160,7 @@ export function Topbar() {
               aria-expanded={roleOpen}
             >
               <span className="sr-only">Your account: </span>
-              <Avatar name={state.member?.name ?? me.name} size={28} tone="navy" />
+              <Avatar name={state.member?.name ?? me.name} size={28} tone="obsidian" />
               <span className="hidden text-left leading-tight sm:block">
                 <span className="block text-[12.5px] font-medium text-ink">{(state.member?.name ?? me.name).split(' ')[0]}</span>
                 <span className="block text-[11px] text-ink-muted">{roleLabel(state.role)}</span>
@@ -208,14 +207,14 @@ export function Topbar() {
                                 className={cx(
                                   'flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13px] transition-colors hover:bg-surface-inset',
                                   w.organizationId === state.workspace?.organizationId
-                                    ? 'bg-gold-soft/40 text-ink'
+                                    ? 'bg-accent-soft/40 text-ink'
                                     : 'text-ink-secondary hover:text-ink',
                                 )}
                               >
                                 <Building2 size={15} />
                                 <span className="min-w-0 flex-1 truncate">{w.organizationName}</span>
                                 {w.organizationId === state.workspace?.organizationId
-                                  && <Check size={15} className="shrink-0 text-gold-text" />}
+                                  && <Check size={15} className="shrink-0 text-accent-text" />}
                               </button>
                             ))}
                             <span className="my-1.5 block h-px bg-line" aria-hidden />
@@ -280,7 +279,7 @@ function SaveState() {
         >
           {saving ? (
             <>
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-gold" aria-hidden />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" aria-hidden />
               Saving…
             </>
           ) : (

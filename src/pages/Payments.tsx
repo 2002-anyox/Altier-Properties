@@ -165,7 +165,7 @@ export default function Payments() {
           <p className="mt-2 text-[12px] text-ink-muted">Income received less refunds, without deposits</p>
         </motion.div>
         <motion.div variants={itemVariants} className="card card-pad relative overflow-hidden">
-          <span className="absolute inset-y-0 left-0 w-[3px] bg-gold" aria-hidden />
+          <span className="absolute inset-y-0 left-0 w-[3px] bg-status-warning" aria-hidden />
           <p className="text-[12.5px] font-medium text-ink-secondary">Pending</p>
           <p className="tnum mt-2 truncate text-[21px] 2xl:text-[25px] font-semibold leading-none text-ink">
             {money(outstandingOn(pending))}
@@ -405,8 +405,8 @@ export default function Payments() {
             </div>
 
             <dl className="grid grid-cols-2 gap-x-4 gap-y-4 text-[13px]">
-              <Detail label="Client" value={<Link to={`/clients/${openInvoice.clientId}`} className="text-ink hover:text-gold-text">{openClient?.name}</Link>} />
-              <Detail label="Property" value={<Link to={`/properties/${openInvoice.propertyId}`} className="text-ink hover:text-gold-text">{openProperty?.name}</Link>} />
+              <Detail label="Client" value={<Link to={`/clients/${openInvoice.clientId}`} className="text-ink hover:text-accent-text">{openClient?.name}</Link>} />
+              <Detail label="Property" value={<Link to={`/properties/${openInvoice.propertyId}`} className="text-ink hover:text-accent-text">{openProperty?.name}</Link>} />
               <Detail label="Issued" value={mediumDate(openInvoice.issuedOn)} />
               <Detail label="Due" value={`${mediumDate(openInvoice.dueOn)} · ${relativeDay(openInvoice.dueOn)}`} />
               <Detail label={openInvoice.type === 'credit_note' ? 'Credit' : 'Charged'} value={money(openInvoice.amount)} />

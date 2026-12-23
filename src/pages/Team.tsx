@@ -145,7 +145,7 @@ export default function Team() {
                     </span>
                   </td>
                   <td className="px-4 py-3">
-                    <Chip className="bg-gold-soft text-gold-ink">{roleLabel(member.role)}</Chip>
+                    <Chip className="bg-accent-soft text-accent-ink">{roleLabel(member.role)}</Chip>
                   </td>
                   <td className="px-4 py-3 text-ink-secondary">
                     <Reach member={member} properties={state.properties.length} />
@@ -224,8 +224,8 @@ export default function Team() {
       )}
 
       {full && mayManage && (
-        <Card className="card-pad mt-5 border-gold/30 bg-gold-soft/40">
-          <span className="flex items-center gap-2 text-[13.5px] font-semibold text-gold-ink">
+        <Card className="card-pad mt-5 border-accent/30 bg-accent-soft/40">
+          <span className="flex items-center gap-2 text-[13.5px] font-semibold text-accent-ink">
             <Sparkles size={16} /> Every seat is taken
           </span>
           <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-ink-secondary">
@@ -269,7 +269,7 @@ export default function Team() {
 /** What one person's role and assignments actually let them open. */
 function Reach({ member, properties: total }: { member: TeamMember; properties: number }) {
   if (member.role === 'owner' || member.role === 'accountant') {
-    return <span className="inline-flex items-center gap-1.5"><ShieldCheck size={13} className="text-gold-text" /> Every property</span>
+    return <span className="inline-flex items-center gap-1.5"><ShieldCheck size={13} className="text-accent-text" /> Every property</span>
   }
   const n = member.propertyIds?.length ?? 0
   if (n === 0) {
@@ -312,7 +312,7 @@ function PlanCard({ seats }: { seats: SeatUsage }) {
           className="mt-4"
           value={seats.used}
           max={seats.limit ?? 1}
-          tone={tight ? 'critical' : 'gold'}
+          tone={tight ? 'critical' : 'accent'}
           label={`${seats.used} of ${seats.limit} seats in use`}
         />
       )}

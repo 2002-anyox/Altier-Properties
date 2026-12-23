@@ -313,13 +313,13 @@ export default function Maintenance() {
               <PriorityChip priority={open.priority} />
               <MaintenanceChip status={open.status} />
               <Chip className="bg-surface-inset text-ink-secondary">{MAINTENANCE_CATEGORY_LABEL[open.category]}</Chip>
-              {open.clientId && <Chip className="bg-gold-soft text-gold-ink">Reported by the tenant</Chip>}
+              {open.clientId && <Chip className="bg-accent-soft text-accent-ink">Reported by the tenant</Chip>}
             </div>
 
             <p className="text-[13.5px] leading-relaxed text-ink-secondary">{open.description}</p>
 
             <dl className="grid grid-cols-2 gap-x-4 gap-y-4 text-[13px]">
-              <Detail label="Property" value={<Link to={`/properties/${open.propertyId}`} className="text-ink hover:text-gold-text">{openProperty?.name}</Link>} />
+              <Detail label="Property" value={<Link to={`/properties/${open.propertyId}`} className="text-ink hover:text-accent-text">{openProperty?.name}</Link>} />
               <Detail label="Reported by" value={open.reportedBy} />
               <Detail label="Contractor" value={open.vendor || 'Nobody yet'} />
               <Detail
@@ -356,7 +356,7 @@ export default function Maintenance() {
                 {open.timeline.map((t, i, arr) => (
                   <li key={`${t.at}-${i}`} className="relative flex gap-3.5 pb-4 last:pb-0">
                     <span className="relative flex flex-col items-center">
-                      <span className={cx('mt-1 h-2.5 w-2.5 shrink-0 rounded-full', i === arr.length - 1 ? 'bg-gold' : 'bg-line-strong')} />
+                      <span className={cx('mt-1 h-2.5 w-2.5 shrink-0 rounded-full', i === arr.length - 1 ? 'bg-accent' : 'bg-line-strong')} />
                       {i < arr.length - 1 && <span className="mt-1 w-px flex-1 bg-line" />}
                     </span>
                     <div className="min-w-0 flex-1">

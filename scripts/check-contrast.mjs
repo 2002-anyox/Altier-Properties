@@ -101,6 +101,12 @@ for (const [name, selector] of THEMES) {
   needs(`${name} control edge`, t['c-border-control'], t['c-surface-card'], 3)
   needs(`${name} control edge on page`, t['c-border-control'], t['c-surface'], 2.8)
 
+  /* White on Azure is the brand's button. At 4.0:1 it is short of what
+     small text owes, so labels on it are semibold and never under 13px;
+     anything smaller sits on the deeper Azure. */
+  needs(`${name} button label`, [255, 255, 255], t['c-accent'], 4)
+  needs(`${name} small badge`, [255, 255, 255], t['c-accent-strong'], 4.5)
+
   /* The focus ring has to be findable against whatever it lands on. */
   needs(`${name} focus ring`, t['c-accent'], t['c-surface'], 3)
   needs(`${name} focus ring on card`, t['c-accent'], t['c-surface-card'], 3)
@@ -127,7 +133,7 @@ for (const [key, value] of Object.entries(inverted)) {
    inside those bands — the landing mockups, the pricing cards. Those carry
    the theme's own card surface, so that is what they are measured against.
    This exists because the first version of .on-dark leaked into them and
-   put #9AA6B5 on ivory at 2.37:1. */
+   put pale text on a pale card at 2.37:1. */
 const restored = [
   ['light', '.on-dark .on-light {', tokens(':root {')['c-surface-card']],
   ['dark', ":root[data-theme='dark'] .on-dark .on-light {", tokens(":root[data-theme='dark'] {")['c-surface-card']],

@@ -7,11 +7,11 @@ import type { PropertyType } from '../lib/types.js'
    reads as a considered brand asset rather than a grey box. */
 
 const PALETTES: Array<{ sky: [string, string]; mass: string; face: string; accent: string }> = [
-  { sky: ['#243244', '#0F1620'], mass: '#0B111A', face: '#1B2635', accent: '#CBA85F' },
-  { sky: ['#3A4356', '#1A2130'], mass: '#121A26', face: '#232E3E', accent: '#D9BE84' },
-  { sky: ['#4A4335', '#20242F'], mass: '#141A24', face: '#1F2A38', accent: '#E0C88F' },
-  { sky: ['#2E4152', '#131C27'], mass: '#0E1620', face: '#1D2937', accent: '#C7A05A' },
-  { sky: ['#514A3C', '#232A36'], mass: '#161D28', face: '#26313F', accent: '#E6D0A2' },
+  { sky: ['#1E3A5F', '#0F172A'], mass: '#0B1222', face: '#1E293B', accent: '#7DB8FF' },
+  { sky: ['#334155', '#17213A'], mass: '#0F172A', face: '#24324A', accent: '#CCD0CF' },
+  { sky: ['#0B4A8F', '#0F172A'], mass: '#0B1222', face: '#1B2B47', accent: '#B9D9FF' },
+  { sky: ['#475569', '#1E293B'], mass: '#111B30', face: '#26344C', accent: '#8EC3FF' },
+  { sky: ['#1E293B', '#0B1222'], mass: '#0B1222', face: '#1A2740', accent: '#E3E6E6' },
 ]
 
 function rngFrom(seed: number) {
@@ -45,7 +45,7 @@ export function PropertyImage({
   const gid = `pi-${seed}`
 
   return (
-    <div className={clsx('relative overflow-hidden bg-navy-900', rounded, className)}>
+    <div className={clsx('relative overflow-hidden bg-obsidian-900', rounded, className)}>
       <svg viewBox="0 0 200 120" preserveAspectRatio="xMidYMax slice" className="h-full w-full" aria-hidden>
         <defs>
           <linearGradient id={`${gid}-sky`} x1="0" y1="0" x2="0" y2="1">
@@ -53,14 +53,15 @@ export function PropertyImage({
             <stop offset="100%" stopColor={art.pal.sky[1]} />
           </linearGradient>
           <linearGradient id={`${gid}-glow`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={art.pal.accent} stopOpacity="0.20" />
+            <stop offset="0%" stopColor={art.pal.accent} stopOpacity="0" />
+            <stop offset="55%" stopColor={art.pal.accent} stopOpacity="0.20" />
             <stop offset="100%" stopColor={art.pal.accent} stopOpacity="0" />
           </linearGradient>
         </defs>
 
         <rect width="200" height="120" fill={`url(#${gid}-sky)`} />
-        {art.hasMoon && <circle cx={art.moonX} cy="24" r="9" fill={art.pal.accent} opacity="0.30" />}
-        <rect y="52" width="200" height="68" fill={`url(#${gid}-glow)`} />
+        {art.hasMoon && <circle cx={art.moonX} cy="48" r="7" fill={art.pal.accent} opacity="0.30" />}
+        <rect y="20" width="200" height="100" fill={`url(#${gid}-glow)`} />
 
         {art.blocks.map((b, i) => (
           <g key={i}>
@@ -86,7 +87,7 @@ export function PropertyImage({
 
         <rect y="112" width="200" height="8" fill="#000" opacity="0.25" />
       </svg>
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-navy-950/55 via-transparent to-transparent" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-obsidian-950/55 via-transparent to-transparent" />
     </div>
   )
 }

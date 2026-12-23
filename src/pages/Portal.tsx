@@ -116,7 +116,7 @@ export default function Portal() {
         {/* --------------------------- what is owed --------------------- */}
         <section className="mt-8" aria-labelledby="portal-charges">
           <h2 id="portal-charges" className="mb-3 flex items-center gap-2 text-[15px] font-semibold text-ink">
-            <Receipt size={16} className="text-gold-text" /> What you owe
+            <Receipt size={16} className="text-accent-text" /> What you owe
           </h2>
 
           {owing.length === 0 ? (
@@ -175,7 +175,7 @@ export default function Portal() {
         {received.length > 0 && (
           <section className="mt-8" aria-labelledby="portal-receipts">
             <h2 id="portal-receipts" className="mb-3 flex items-center gap-2 text-[15px] font-semibold text-ink">
-              <ShieldCheck size={16} className="text-gold-text" /> What you have paid
+              <ShieldCheck size={16} className="text-accent-text" /> What you have paid
             </h2>
             <Card className="overflow-hidden">
               <ul className="divide-y divide-[rgb(var(--c-border))]">
@@ -206,7 +206,7 @@ export default function Portal() {
         <section className="mt-8" aria-labelledby="portal-repairs">
           <div className="mb-3 flex items-center justify-between gap-3">
             <h2 id="portal-repairs" className="flex items-center gap-2 text-[15px] font-semibold text-ink">
-              <Wrench size={16} className="text-gold-text" /> Repairs
+              <Wrench size={16} className="text-accent-text" /> Repairs
             </h2>
             {home && <Button size="sm" variant="secondary" onClick={() => setReporting(true)}>Report a problem</Button>}
           </div>
@@ -235,7 +235,7 @@ export default function Portal() {
         {/* --------------------------- agreements ----------------------- */}
         <section className="mt-8" aria-labelledby="portal-stays">
           <h2 id="portal-stays" className="mb-3 flex items-center gap-2 text-[15px] font-semibold text-ink">
-            <CalendarDays size={16} className="text-gold-text" /> Your agreements
+            <CalendarDays size={16} className="text-accent-text" /> Your agreements
           </h2>
 
           {current.length === 0 && upcoming.length === 0 && past.length === 0 ? (
@@ -262,7 +262,7 @@ export default function Portal() {
         {/* --------------------------- documents ------------------------ */}
         <section className="mt-8" aria-labelledby="portal-docs">
           <h2 id="portal-docs" className="mb-3 flex items-center gap-2 text-[15px] font-semibold text-ink">
-            <FileText size={16} className="text-gold-text" /> Your documents
+            <FileText size={16} className="text-accent-text" /> Your documents
           </h2>
           <Card className="overflow-hidden">
             {(me?.idDocuments ?? []).length === 0 ? (
@@ -289,7 +289,7 @@ export default function Portal() {
                     {doc.hasFile && (
                       <a
                         href={api.documentUrl(doc.id)} download
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-gold-text hover:bg-surface-inset"
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-accent-text hover:bg-surface-inset"
                       >
                         <Download size={14} /> Download<span className="sr-only"> {doc.name}</span>
                       </a>
@@ -448,7 +448,7 @@ function ReportModal({
           <Textarea id="rp-more" value={draft.description} maxLength={2000} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
         </Field>
         <label className="flex min-h-[44px] items-center gap-3 text-[13.5px] text-ink">
-          <input type="checkbox" className="h-5 w-5 accent-[rgb(var(--c-gold))]" checked={draft.urgent} onChange={(e) => setDraft({ ...draft, urgent: e.target.checked })} />
+          <input type="checkbox" className="h-5 w-5 accent-[rgb(var(--c-accent))]" checked={draft.urgent} onChange={(e) => setDraft({ ...draft, urgent: e.target.checked })} />
           It is urgent: water, power, a lock, or anything unsafe
         </label>
       </div>
@@ -493,7 +493,7 @@ function ChangePassword() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="flex items-center gap-2 text-[15px] font-semibold text-ink">
-              <KeyRound size={16} className="text-gold-text" /> Your sign-in
+              <KeyRound size={16} className="text-accent-text" /> Your sign-in
             </h2>
             <p className="mt-1 text-[12.5px] text-ink-secondary">
               {state.member?.email}

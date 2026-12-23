@@ -179,7 +179,7 @@ export default function Reports() {
         <motion.div variants={itemVariants} className="card card-pad">
           <p className="text-[12.5px] font-medium text-ink-secondary">Collected of all that fell due</p>
           <p className="tnum mt-2 text-[26px] font-semibold leading-none text-ink">{pct(kpis.collectionRate, 1)}</p>
-          <Meter className="mt-3" value={kpis.collectionRate ?? 0} tone="gold" label="Collection rate" />
+          <Meter className="mt-3" value={kpis.collectionRate ?? 0} tone="accent" label="Collection rate" />
         </motion.div>
         <motion.div variants={itemVariants} className="card card-pad">
           <p className="text-[12.5px] font-medium text-ink-secondary">Overdue now</p>
@@ -357,7 +357,7 @@ export default function Reports() {
               {page.rows.map((r) => (
                 <tr key={r.property.id} className="transition-colors hover:bg-surface-inset/60">
                   <td className="px-5 py-3 sm:px-6">
-                    <Link to={`/properties/${r.property.id}`} className="font-medium text-ink hover:text-gold-text">{r.property.name}</Link>
+                    <Link to={`/properties/${r.property.id}`} className="font-medium text-ink hover:text-accent-text">{r.property.name}</Link>
                     <span className="block text-[11.5px] text-ink-muted">{r.property.code} · {r.property.mode === 'short_stay' ? 'Short stay' : r.property.mode === 'rental' ? 'Open rental' : 'Fixed lease'}</span>
                   </td>
                   <td className="px-4 py-3 text-ink-secondary">{r.property.address.district}</td>
@@ -368,7 +368,7 @@ export default function Reports() {
                   <td className="px-5 py-3 sm:px-6">
                     {r.collection === null ? <span className="text-[12px] text-ink-muted">Nothing fell due</span> : (
                       <span className="flex items-center gap-2">
-                        <Meter value={Math.max(0, Math.min(100, r.collection))} tone={r.collection > 95 ? 'good' : r.collection > 80 ? 'gold' : 'critical'} className="w-20" label={`Collected ${r.collection.toFixed(0)}%`} />
+                        <Meter value={Math.max(0, Math.min(100, r.collection))} tone={r.collection > 95 ? 'good' : r.collection > 80 ? 'accent' : 'critical'} className="w-20" label={`Collected ${r.collection.toFixed(0)}%`} />
                         <span className="tnum text-[12px] text-ink-secondary">{r.collection.toFixed(0)}%</span>
                       </span>
                     )}
@@ -413,7 +413,7 @@ export default function Reports() {
                 {clientActivity.map((r) => (
                   <tr key={r.client.id} className="transition-colors hover:bg-surface-inset/60">
                     <td className="px-5 py-3 sm:px-6">
-                      <Link to={`/clients/${r.client.id}`} className="font-medium text-ink hover:text-gold-text">{r.client.name}</Link>
+                      <Link to={`/clients/${r.client.id}`} className="font-medium text-ink hover:text-accent-text">{r.client.name}</Link>
                     </td>
                     <td className="tnum px-4 py-3 text-right text-ink">{money(r.paid)}</td>
                     <td className={cx('tnum px-5 py-3 text-right sm:px-6', r.due > 0 ? 'text-status-critical-ink' : 'text-ink-muted')}>

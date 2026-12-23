@@ -47,7 +47,7 @@ const toArrive = (b: Booking) =>
 const inResidence = (b: Booking) => !!b.arrivedOn && !b.departedOn
 
 const STATUS_CHIP: Record<BookingStatus, string> = {
-  in_progress: 'bg-gold-soft text-gold-ink',
+  in_progress: 'bg-accent-soft text-accent-ink',
   upcoming: 'bg-status-info-soft text-status-info-ink',
   pending: 'bg-status-serious-soft text-status-serious-ink',
   completed: 'bg-surface-inset text-ink-secondary',
@@ -290,8 +290,8 @@ export default function Bookings() {
                         <span className="block truncate" title={p?.name}>{p?.name}</span>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-ink-secondary">
-                        {shortDate(b.start)} – {b.leavingOn && !b.departedOn ? <span className="text-gold-text">leaving {shortDate(b.leavingOn)}</span>
-                          : b.end ? shortDate(b.end) : <span className="text-gold-text">open-ended</span>}
+                        {shortDate(b.start)} – {b.leavingOn && !b.departedOn ? <span className="text-accent-text">leaving {shortDate(b.leavingOn)}</span>
+                          : b.end ? shortDate(b.end) : <span className="text-accent-text">open-ended</span>}
                       </td>
                       <td className="px-4 py-3"><Chip className={STATUS_CHIP[b.status]}>{BOOKING_STATUS_LABEL[b.status]}</Chip></td>
                       <td className="tnum whitespace-nowrap px-4 py-3 text-right font-semibold text-ink">{money(value)}</td>
@@ -357,9 +357,9 @@ export default function Bookings() {
         {selected && (
           <div className="space-y-6">
             <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface-inset/50 p-4">
-              <Avatar name={selectedClient?.name ?? '?'} size={44} tone="navy" />
+              <Avatar name={selectedClient?.name ?? '?'} size={44} tone="obsidian" />
               <div className="min-w-0 flex-1">
-                <Link to={`/clients/${selected.clientId}`} className="block truncate text-[14px] font-semibold text-ink hover:text-gold-text">{selectedClient?.name}</Link>
+                <Link to={`/clients/${selected.clientId}`} className="block truncate text-[14px] font-semibold text-ink hover:text-accent-text">{selectedClient?.name}</Link>
                 <p className="truncate text-[12px] text-ink-muted">{selectedClient?.email}</p>
               </div>
               <Chip className={STATUS_CHIP[selected.status]}>{BOOKING_STATUS_LABEL[selected.status]}</Chip>
@@ -390,7 +390,7 @@ export default function Bookings() {
             </div>
 
             <dl className="grid grid-cols-2 gap-x-4 gap-y-4 text-[13px]">
-              <Detail label="Property" value={<Link to={`/properties/${selected.propertyId}`} className="text-ink hover:text-gold-text">{selectedProperty?.name}</Link>} />
+              <Detail label="Property" value={<Link to={`/properties/${selected.propertyId}`} className="text-ink hover:text-accent-text">{selectedProperty?.name}</Link>} />
               <Detail label="District" value={selectedProperty?.address.district ?? '—'} />
               <Detail label="Starts" value={`${mediumDate(selected.start)} · ${selected.checkIn}`} />
               <Detail
@@ -517,8 +517,8 @@ export default function Bookings() {
             )}
 
             {selected.status !== 'completed' && selected.status !== 'cancelled' && (
-              <div className="rounded-xl border border-gold/40 bg-gold-soft/40 p-3.5">
-                <p className="text-[12.5px] font-medium text-gold-ink">
+              <div className="rounded-xl border border-accent/40 bg-accent-soft/40 p-3.5">
+                <p className="text-[12.5px] font-medium text-accent-ink">
                   {!selected.arrivedOn
                     ? daysBetween(iso(TODAY), selected.start) >= 0
                       ? `Due to arrive ${relativeDay(selected.start)}. Check them in when the keys change hands.`

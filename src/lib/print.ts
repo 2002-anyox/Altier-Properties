@@ -22,21 +22,33 @@ const day = (d: string | null | undefined) => (d
   : '—')
 const lines = (text: string) => esc(text).replace(/\n/g, '<br>')
 
+/* The brand's document layout: an Azure title band, Azure headings, thin
+   silver rows. Printers drop coloured grounds unless told not to, and the
+   title is white, hence print-color-adjust. */
 const STYLE = `
-  @page { size: A4; margin: 18mm }
-  * { box-sizing: border-box }
-  body { font: 13px/1.55 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: #111; margin: 0 }
-  header { display: flex; justify-content: space-between; gap: 24px; border-bottom: 2px solid #111; padding-bottom: 14px; margin-bottom: 20px }
-  h1 { font-size: 22px; margin: 0 } h2 { font-size: 15px; margin: 22px 0 8px } h3 { font-size: 13px; margin: 16px 0 4px }
-  .who { font-size: 12px; color: #444; text-align: right } .who b { font-size: 15px; color: #111 }
-  dl { display: grid; grid-template-columns: 170px 1fr; gap: 5px 16px; margin: 0 } dt { color: #555 } dd { margin: 0 }
-  table { width: 100%; border-collapse: collapse; margin-top: 8px } th { text-align: left; font-size: 11px; color: #555; border-bottom: 1px solid #111; padding: 6px 8px 6px 0 }
-  td { border-bottom: 1px solid #ddd; padding: 6px 8px 6px 0; vertical-align: top } .n { text-align: right; white-space: nowrap }
-  tfoot td { font-weight: 700; border-bottom: 0; border-top: 1px solid #111 } tr { break-inside: avoid }
-  .total { margin: 18px 0; padding: 12px 14px; border: 1px solid #111; display: flex; justify-content: space-between; font-size: 17px; font-weight: 700 }
-  .small { font-size: 11px; color: #555; margin-top: 24px } .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 46px } .sign div { border-top: 1px solid #111; padding-top: 6px }
-  .void { color: #a00; font-weight: 700 }
+  @page { size: A4; margin: 16mm }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact }
+  body { font: 13px/1.55 "Inter Variable", Inter, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: #0F172A; margin: 0; font-variant-numeric: tabular-nums }
+  h1, h2, h3, .who b { font-family: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", Inter, Arial, sans-serif; letter-spacing: -0.02em }
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; background: #007AFF; color: #fff; border-radius: 8px; padding: 18px 20px; margin-bottom: 22px }
+  h1 { font-size: 22px; line-height: 1.25; margin: 0; font-weight: 700 } h2 { font-size: 15px; margin: 22px 0 8px; color: #0062CC } h3 { font-size: 13px; margin: 16px 0 4px; color: #0062CC }
+  .who { font-size: 12px; font-weight: 500; text-align: right } .who b { font-size: 15px }
+  dl { display: grid; grid-template-columns: 170px 1fr; gap: 5px 16px; margin: 0 } dt, .dim { color: #64748B } dd { margin: 0 }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px } th { text-align: left; font-size: 11px; font-weight: 600; color: #0062CC; border-bottom: 2px solid #007AFF; padding: 6px 8px 6px 0 }
+  td { border-bottom: 1px solid #CCD0CF; padding: 6px 8px 6px 0; vertical-align: top } td:first-child { font-weight: 600 } .n { text-align: right; white-space: nowrap }
+  tfoot td { font-weight: 700; border-bottom: 0; border-top: 1px solid #0F172A } tr { break-inside: avoid }
+  .total { margin: 18px 0; padding: 12px 14px; border: 1px solid #CCD0CF; border-left: 4px solid #007AFF; border-radius: 8px; display: flex; justify-content: space-between; font-size: 17px; font-weight: 700 }
+  .small { font-size: 11px; color: #64748B; margin-top: 24px } .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 46px } .sign div { border-top: 1px solid #0F172A; padding-top: 6px }
+  .dim { font-weight: 400 } .void { color: #B01C1C; font-weight: 700 }
 `
+
+/** The app's own fonts, so a paper is set in the same type as the screen. */
+const fontRules = () => [...document.styleSheets].flatMap((sheet) => {
+  try {
+    return [...sheet.cssRules].filter((r) => r instanceof CSSFontFaceRule)
+      .map((r) => r.cssText.replace(/url\("?([^")]+)"?\)/g, (_, u: string) => `url("${new URL(u, sheet.href ?? document.baseURI).href}")`))
+  } catch { return [] } // another site's stylesheet, which cannot be read
+}).join('')
 
 /** Prints a page without leaving the app. */
 export function printPage(title: string, business: Business, body: string) {
@@ -46,7 +58,7 @@ export function printPage(title: string, business: Business, body: string) {
   document.body.appendChild(frame)
   const doc = frame.contentDocument!
   doc.open()
-  doc.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${STYLE}</style></head><body>
+  doc.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${fontRules()}${STYLE}</style></head><body>
     <header><h1>${esc(title)}</h1><div class="who"><b>${esc(business.name)}</b><br>${[
       business.address, business.phone, business.email, business.tin && `TIN ${business.tin}`,
     ].filter(Boolean).map((x) => lines(String(x))).join('<br>')}</div></header>${body}</body></html>`)
@@ -56,7 +68,12 @@ export function printPage(title: string, business: Business, body: string) {
   document.title = title
   const done = () => { document.title = was; window.setTimeout(() => frame.remove(), 500) }
   frame.contentWindow!.addEventListener('afterprint', done, { once: true })
-  window.setTimeout(() => { frame.contentWindow!.focus(); frame.contentWindow!.print() }, 60)
+  const print = () => { frame.contentWindow!.focus(); frame.contentWindow!.print() }
+  // The type is usually in the cache already. A slow line is not worth waiting on.
+  void Promise.race([
+    Promise.all(['400', '600', '700'].flatMap((w) => ['Inter Variable', 'Plus Jakarta Sans Variable'].map((f) => doc.fonts.load(`${w} 13px "${f}"`)))),
+    new Promise((r) => window.setTimeout(r, 1200)),
+  ]).catch(() => undefined).then(() => window.setTimeout(print, 60))
   // Some phones never say the dialog closed.
   window.setTimeout(() => { if (frame.isConnected) done() }, 120_000)
 }
@@ -126,7 +143,7 @@ export function printClientStatement(client: Client, invoices: Invoice[], proper
     <table><thead><tr><th>Date</th><th>Entry</th><th class="n">Charged</th><th class="n">Paid</th><th class="n">Balance</th></tr></thead><tbody>
     ${rows.map((row) => {
       balance += row.charge - row.paid
-      return `<tr><td>${day(row.on)}</td><td>${esc(row.what)}<br><span style="color:#555">${esc(row.detail)}</span></td>
+      return `<tr><td>${day(row.on)}</td><td>${esc(row.what)}<br><span class="dim">${esc(row.detail)}</span></td>
         <td class="n">${row.charge ? shillings(row.charge) : ''}</td><td class="n">${row.paid ? shillings(row.paid) : ''}</td><td class="n">${shillings(balance)}</td></tr>`
     }).join('')}</tbody></table>
     <div class="total"><span>${balance < 0 ? 'Owed to you' : 'Balance to pay'}</span><span>${shillings(Math.abs(balance))}</span></div>
@@ -141,7 +158,7 @@ export function printLandlordStatement(
   printPage(`Owner statement: ${landlord.name}`, business, `
     <p>${day(range.from)} to ${day(iso(addDays(range.to, -1)))} (${daysBetween(range.from, range.to)} days)</p>
     <table><thead><tr><th>Property</th><th class="n">Collected</th><th class="n">Management fee</th><th class="n">Repairs</th><th class="n">Expenses</th><th class="n">Net</th></tr></thead><tbody>
-    ${statement.lines.map((l) => `<tr><td>${esc(l.property.name)}<br><span style="color:#555">${esc(l.property.code)} · fee ${l.property.managementFeePct}%</span></td>
+    ${statement.lines.map((l) => `<tr><td>${esc(l.property.name)}<br><span class="dim">${esc(l.property.code)} · fee ${l.property.managementFeePct}%</span></td>
       <td class="n">${shillings(l.collected)}</td><td class="n">− ${shillings(l.fee)}</td><td class="n">− ${shillings(l.repairs)}</td><td class="n">− ${shillings(l.expenses)}</td><td class="n">${shillings(l.net)}</td></tr>`).join('')}
     </tbody><tfoot><tr><td>Total</td><td class="n">${shillings(statement.collected)}</td><td class="n">− ${shillings(statement.fee)}</td><td class="n">− ${shillings(statement.repairs)}</td><td class="n">− ${shillings(statement.expenses)}</td><td class="n">${shillings(statement.net)}</td></tr></tfoot></table>
     <div class="total"><span>${statement.net < 0 ? 'Owed by the owner' : 'Due to the owner'}</span><span>${shillings(Math.abs(statement.net))}</span></div>

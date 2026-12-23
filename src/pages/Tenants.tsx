@@ -161,7 +161,7 @@ export default function Tenants() {
                   </span>
 
                   {login ? (
-                    <Chip className={login.invited ? 'bg-gold-soft text-gold-ink' : 'bg-status-good-soft text-status-good-ink'}>
+                    <Chip className={login.invited ? 'bg-accent-soft text-accent-ink' : 'bg-status-good-soft text-status-good-ink'}>
                       {login.invited ? 'Link not used yet' : login.hasPassword ? 'Can sign in' : 'No password set'}
                     </Chip>
                   ) : (
@@ -312,7 +312,7 @@ function GrantModal({
           </div>
           {number && (
             <a
-              className="link-underline w-fit text-[13px] font-medium text-gold-text"
+              className="link-underline w-fit text-[13px] font-medium text-accent-text"
               href={`https://wa.me/${number.replace(/\D/g, '')}?text=${encodeURIComponent(words)}`}
               target="_blank" rel="noreferrer"
             >

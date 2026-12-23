@@ -12,7 +12,7 @@ export const cx = clsx
 
 /* ------------------------------ Button ----------------------------- */
 type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: 'primary' | 'secondary' | 'ghost' | 'gold' | 'danger'
+  variant?: 'primary' | 'secondary' | 'ghost' | 'danger'
   size?: 'sm' | 'md' | 'lg'
   icon?: React.ReactNode
   trailing?: React.ReactNode
@@ -20,13 +20,12 @@ type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
 }
 
 const BUTTON_BASE =
-  'relative inline-flex items-center justify-center gap-2 font-medium rounded-xl transition-[background-color,color,box-shadow,transform] duration-200 ease-swift select-none disabled:opacity-45 disabled:pointer-events-none active:scale-[0.985] whitespace-nowrap'
+  'relative inline-flex items-center justify-center gap-2 font-semibold rounded-xl transition-[background-color,color,box-shadow,transform] duration-200 ease-swift select-none disabled:opacity-45 disabled:pointer-events-none active:scale-[0.985] whitespace-nowrap'
 
 const BUTTON_VARIANTS: Record<NonNullable<ButtonProps['variant']>, string> = {
-  primary: 'bg-navy-900 text-[rgb(var(--c-text-onrail))] hover:bg-navy-800 shadow-card dark:bg-gold dark:text-navy-950 dark:hover:bg-gold-strong',
+  primary: 'bg-accent text-white hover:bg-accent-strong',
   secondary: 'bg-surface-card text-ink border border-line hover:border-line-strong hover:bg-surface-raised',
   ghost: 'text-ink-secondary hover:text-ink hover:bg-surface-inset',
-  gold: 'bg-gold text-white hover:bg-gold-strong shadow-card dark:text-navy-950',
   danger: 'bg-status-critical text-white hover:brightness-95',
 }
 
@@ -134,14 +133,14 @@ export function CardHeader({
 export const PROPERTY_STATUS_META: Record<PropertyStatus, { label: string; dot: string; chip: string }> = {
   available: { label: 'Available', dot: 'bg-status-good', chip: 'bg-status-good-soft text-status-good-ink' },
   occupied: { label: 'Occupied', dot: 'bg-status-info', chip: 'bg-status-info-soft text-status-info-ink' },
-  reserved: { label: 'Reserved', dot: 'bg-gold', chip: 'bg-gold-soft text-gold-ink' },
+  reserved: { label: 'Reserved', dot: 'bg-status-warning', chip: 'bg-status-warning-soft text-status-warning-ink' },
   maintenance: { label: 'Under maintenance', dot: 'bg-status-serious', chip: 'bg-status-serious-soft text-status-serious-ink' },
   inactive: { label: 'Inactive', dot: 'bg-ink-muted', chip: 'bg-surface-inset text-ink-muted' },
 }
 
 export const INVOICE_STATUS_META: Record<InvoiceStatus, { label: string; chip: string }> = {
   paid: { label: 'Paid', chip: 'bg-status-good-soft text-status-good-ink' },
-  pending: { label: 'Pending', chip: 'bg-gold-soft text-gold-ink' },
+  pending: { label: 'Pending', chip: 'bg-status-warning-soft text-status-warning-ink' },
   overdue: { label: 'Overdue', chip: 'bg-status-critical-soft text-status-critical-ink' },
   upcoming: { label: 'Upcoming', chip: 'bg-status-info-soft text-status-info-ink' },
   partial: { label: 'Part paid', chip: 'bg-status-serious-soft text-status-serious-ink' },
@@ -150,14 +149,14 @@ export const INVOICE_STATUS_META: Record<InvoiceStatus, { label: string; chip: s
 export const PRIORITY_META: Record<MaintenancePriority, { label: string; chip: string }> = {
   urgent: { label: 'Urgent', chip: 'bg-status-critical-soft text-status-critical-ink' },
   high: { label: 'High', chip: 'bg-status-serious-soft text-status-serious-ink' },
-  medium: { label: 'Medium', chip: 'bg-gold-soft text-gold-ink' },
+  medium: { label: 'Medium', chip: 'bg-status-warning-soft text-status-warning-ink' },
   low: { label: 'Low', chip: 'bg-surface-inset text-ink-secondary' },
 }
 
 export const MAINTENANCE_STATUS_META: Record<MaintenanceStatus, { label: string; chip: string }> = {
   reported: { label: 'Reported', chip: 'bg-surface-inset text-ink-secondary' },
   scheduled: { label: 'Scheduled', chip: 'bg-status-info-soft text-status-info-ink' },
-  in_progress: { label: 'In progress', chip: 'bg-gold-soft text-gold-ink' },
+  in_progress: { label: 'In progress', chip: 'bg-status-warning-soft text-status-warning-ink' },
   awaiting_parts: { label: 'Awaiting parts', chip: 'bg-status-serious-soft text-status-serious-ink' },
   completed: { label: 'Completed', chip: 'bg-status-good-soft text-status-good-ink' },
 }
@@ -184,7 +183,7 @@ export const statusLabel = (status: PropertyStatus) => t(`status.${status}`)
 export const StatusChip = ({ status, onImage }: { status: PropertyStatus; onImage?: boolean }) => {
   const m = PROPERTY_STATUS_META[status]
   return (
-    <Chip className={onImage ? 'bg-navy-950/75 text-white ring-1 ring-white/15 backdrop-blur-sm' : m.chip} dot={m.dot}>
+    <Chip className={onImage ? 'bg-obsidian-950/75 text-white ring-1 ring-white/15 backdrop-blur-sm' : m.chip} dot={m.dot}>
       {statusLabel(status)}
     </Chip>
   )
@@ -243,7 +242,7 @@ const CONTROL =
      where the field is — its fill is within 1.1:1 of the card behind it —
      so it is a control boundary and owes 3:1. The hairline that separates
      two cards owes nothing and stays `line`. */
-  'h-10 w-full rounded-xl border border-line-control bg-surface-card px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted transition-colors duration-200 hover:border-gold focus:border-gold focus:outline-none'
+  'h-10 w-full rounded-xl border border-line-control bg-surface-card px-3 text-base sm:text-sm text-ink placeholder:text-ink-muted transition-colors duration-200 hover:border-accent focus:border-accent focus:outline-none'
 
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
   ({ className, ...rest }, ref) => <input ref={ref} className={cx(CONTROL, className)} {...rest} />,
@@ -531,7 +530,7 @@ export function Toggle({
            finger gets its 44px. */
         'relative h-6 w-11 shrink-0 rounded-full border transition-colors duration-300 ease-premium',
         'after:absolute after:-inset-y-2.5 after:inset-x-0 after:content-[\'\']',
-        checked ? 'border-transparent bg-gold' : 'border-line-control bg-surface-inset',
+        checked ? 'border-transparent bg-accent' : 'border-line-control bg-surface-inset',
       )}
     >
       <motion.span
@@ -636,7 +635,7 @@ export function Tabs<T extends string>({
               )}
             </span>
             {active && (
-              <motion.span layoutId={`tab-${groupId}`} transition={spring} className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-gold" />
+              <motion.span layoutId={`tab-${groupId}`} transition={spring} className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-accent" />
             )}
           </button>
         )
@@ -666,7 +665,7 @@ export function Modal({
           <motion.div
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={swift}
             onClick={onClose}
-            className="absolute inset-0 bg-navy-950/50 backdrop-blur-[3px]"
+            className="absolute inset-0 bg-obsidian-950/50 backdrop-blur-[3px]"
           />
           <motion.div
             ref={panel} tabIndex={-1}
@@ -709,7 +708,7 @@ export function Drawer({
         <div className="fixed inset-0 z-[70]">
           <motion.div
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={swift}
-            onClick={onClose} className="absolute inset-0 bg-navy-950/45 backdrop-blur-[3px]"
+            onClick={onClose} className="absolute inset-0 bg-obsidian-950/45 backdrop-blur-[3px]"
           />
           <motion.aside
             ref={panel} tabIndex={-1}
@@ -740,7 +739,7 @@ export function EmptyState({
   return (
     <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
       <div className="relative mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-line bg-surface-inset text-ink-muted">
-        <div className="absolute inset-x-3 -bottom-px h-px gold-rule" aria-hidden />
+        <div className="absolute inset-x-3 -bottom-px h-px accent-rule" aria-hidden />
         {icon}
       </div>
       <h3 className="font-display text-base font-semibold text-ink">{title}</h3>
@@ -751,7 +750,7 @@ export function EmptyState({
 }
 
 /* ------------------------------- Avatar ----------------------------- */
-export function Avatar({ name, size = 36, tone = 'navy' }: { name: string; size?: number; tone?: 'navy' | 'gold' | 'soft' }) {
+export function Avatar({ name, size = 36, tone = 'obsidian' }: { name: string; size?: number; tone?: 'obsidian' | 'accent' | 'soft' }) {
   const label = name
     .replace(/[^A-Za-z ]/g, '')
     .split(' ')
@@ -760,8 +759,8 @@ export function Avatar({ name, size = 36, tone = 'navy' }: { name: string; size?
     .map((w) => w[0]!.toUpperCase())
     .join('')
   const tones = {
-    navy: 'bg-navy-900 text-[rgb(var(--c-text-onrail))] dark:bg-navy-800',
-    gold: 'bg-gold-soft text-gold-ink',
+    obsidian: 'bg-obsidian-900 text-[rgb(var(--c-text-onrail))] dark:bg-obsidian-800',
+    accent: 'bg-accent-soft text-accent-ink',
     soft: 'bg-surface-inset text-ink-secondary',
   }
   return (
@@ -780,11 +779,11 @@ export function Avatar({ name, size = 36, tone = 'navy' }: { name: string; size?
 
 /* ------------------------------- Meter ------------------------------ */
 export function Meter({
-  value, max = 100, tone = 'gold', label, className,
-}: { value: number; max?: number; tone?: 'gold' | 'good' | 'critical' | 'info'; label?: string; className?: string }) {
+  value, max = 100, tone = 'accent', label, className,
+}: { value: number; max?: number; tone?: 'accent' | 'good' | 'critical' | 'info'; label?: string; className?: string }) {
   const pctVal = Math.max(0, Math.min(100, (value / max) * 100))
   const fills = {
-    gold: 'bg-gold',
+    accent: 'bg-accent',
     good: 'bg-status-good',
     critical: 'bg-status-critical',
     info: 'bg-status-info',
@@ -813,7 +812,7 @@ export function Checkbox({
       <span
         className={cx(
           'flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border transition-all duration-200',
-          checked ? 'border-gold bg-gold text-white' : 'border-line-control bg-surface-card',
+          checked ? 'border-accent bg-accent text-white' : 'border-line-control bg-surface-card',
         )}
       >
         <AnimatePresence>
