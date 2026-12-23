@@ -704,11 +704,6 @@ export async function createWorkspace(db: Db, input: {
     checkInLeadHours: r.checkInLeadHours,
     vacancyAlertDays: r.vacancyAlertDays,
     maintenanceLeadDays: r.maintenanceLeadDays,
-    channels: r.channels,
-    quietHoursEnabled: r.quietHours.enabled,
-    quietHoursFrom: r.quietHours.from,
-    quietHoursTo: r.quietHours.to,
-    digest: r.digest,
   })
 
   return { organizationId, memberId, slug }

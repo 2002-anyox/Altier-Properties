@@ -72,13 +72,32 @@ export interface OccupancySpell {
   revenue: number
 }
 
+export const DOCUMENT_CATEGORIES = [
+  'lease', 'title', 'insurance', 'inspection', 'compliance', 'invoice', 'id', 'other',
+] as const
+export type DocumentCategory = typeof DOCUMENT_CATEGORIES[number]
+
+/** The most one file may weigh. The host refuses anything much larger. */
+export const MAX_FILE_BYTES = 4 * 1024 * 1024
+export const FILE_TYPES: Record<string, string> = {
+  'application/pdf': 'pdf',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/heic': 'heic',
+  'application/msword': 'doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+}
+
 export interface PropertyDocument {
   id: string
   name: string
-  category: 'lease' | 'title' | 'insurance' | 'inspection' | 'compliance' | 'invoice' | 'id'
+  category: DocumentCategory
   sizeKb: number
   uploadedAt: string
   uploadedBy: string
+  /** False for a record that names a paper nobody has attached. */
+  hasFile: boolean
 }
 
 export interface Property {
@@ -104,6 +123,10 @@ export interface Property {
   yieldPct: number
   notes: string
   photoSeed: number
+  /** The client record of whoever owns it, when it is managed for them. */
+  landlordId: string | null
+  /** What the manager keeps of rent collected, as a percentage. */
+  managementFeePct: number
   documents: PropertyDocument[]
   occupancyHistory: OccupancySpell[]
   maintenanceNotes: string[]
@@ -182,6 +205,9 @@ export interface Booking {
    */
   arrivedOn: string | null
   departedOn: string | null
+  /** Notice, once given, and the day they said they will go. */
+  noticeGivenOn: string | null
+  leavingOn: string | null
   notes: string
   createdAt: string
 }
@@ -226,14 +252,73 @@ export interface Invoice {
   earnsTo: string
   paidAmount: number
   status: InvoiceStatus
+  /** How and when the latest payment on it was made. */
   method: PaymentMethod | null
   paidOn: string | null
   memo: string
+  /** Every movement of money on it, oldest first, voided ones included. */
+  payments: PaymentEntry[]
 }
 
 /** How money moved. Named, so a route can check one against the list. */
-export const PAYMENT_METHODS = ['bank_transfer', 'card', 'mobile_money', 'cash'] as const
-export type PaymentMethod = typeof PAYMENT_METHODS[number]
+export const PAYMENT_METHODS = ['mobile_money', 'bank_transfer', 'cash', 'card', 'cheque'] as const
+/**
+ * The first five are how money arrives. The other two move none: a charge
+ * settled out of the deposit already held, and one offset by a credit note.
+ */
+export type PaymentMethod = typeof PAYMENT_METHODS[number] | 'deposit' | 'credit'
+
+export interface PaymentEntry {
+  id: string
+  /** 'refund' is part of a deposit handed back. */
+  kind: 'payment' | 'refund'
+  /** RCT for money in, RFD for money out, ADJ where none moved. */
+  number: string
+  amount: number
+  method: PaymentMethod
+  /** The network or bank, where one is worth naming. */
+  provider: string
+  /** The transaction id printed on the other side's message or slip. */
+  reference: string
+  note: string
+  paidOn: string
+  recordedBy: string
+  voided: { by: string; reason: string } | null
+}
+
+/** Charges somebody raises by hand; the rest follow from an agreement. */
+export const MANUAL_CHARGES = ['utilities', 'service_fee', 'late_fee', 'maintenance_recharge'] as const
+export type ManualCharge = typeof MANUAL_CHARGES[number]
+
+export const EXPENSE_CATEGORIES = [
+  'utilities', 'security', 'cleaning', 'repairs', 'insurance', 'rates_taxes',
+  'commission', 'legal', 'supplies', 'other',
+] as const
+export type ExpenseCategory = typeof EXPENSE_CATEGORIES[number]
+
+/** Money spent on a unit, besides repairs logged as jobs. */
+export interface Expense {
+  id: string
+  propertyId: string
+  category: ExpenseCategory
+  description: string
+  vendor: string
+  reference: string
+  amount: number
+  spentOn: string
+  recordedBy: string
+}
+
+/** The letterhead: what a receipt, a statement or an agreement prints. */
+export interface Business {
+  name: string
+  phone: string
+  email: string
+  address: string
+  tin: string
+  /** How tenants pay, in the landlord's own words. */
+  paymentDetails: string
+}
 
 export const MAINTENANCE_CATEGORIES = [
   'plumbing', 'electrical', 'hvac', 'appliance', 'structural', 'cleaning', 'safety', 'grounds',
@@ -272,6 +357,8 @@ export interface MaintenanceRequest {
   completedOn: string | null
   estimatedCost: number
   actualCost: number | null
+  /** The tenant who reported it through the portal, when one did. */
+  clientId: string | null
   timeline: MaintenanceEvent[]
 }
 
@@ -326,9 +413,6 @@ export interface ReminderSettings {
   checkInLeadHours: number
   vacancyAlertDays: number
   maintenanceLeadDays: number
-  channels: { inApp: boolean; email: boolean; sms: boolean; push: boolean }
-  quietHours: { enabled: boolean; from: string; to: string }
-  digest: 'off' | 'daily' | 'weekly'
 }
 
 /**
@@ -346,6 +430,11 @@ export interface Portfolio {
   maintenance: MaintenanceRequest[]
   team: TeamMember[]
   reminders: ReminderSettings
+  expenses: Expense[]
+  business: Business
+  /** Which alerts this person has read or cleared. The alerts themselves
+   *  are derived; only whether somebody looked at one is stored. */
+  reads: Array<{ id: string; dismissed: boolean }>
   /**
    * What each role reaches in this workspace — the product's defaults
    * with whatever the workspace has changed laid over them. Carried here

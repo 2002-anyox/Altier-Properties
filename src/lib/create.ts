@@ -13,8 +13,9 @@
 
 import { TODAY, addDays, addMonths, iso } from './dates.js'
 import { AMENITY_POOL, COMMERCIAL_AMENITIES } from './defaults.js'
+import { LAW } from './rules.js'
 import { depositFor, timesFor } from './agreement.js'
-import { creditNote, dailyRate, extraNote, settleStay, timeCharges, valueOver } from './stay.js'
+import { creditNote, creditable, dailyRate, extraNote, settleStay, timeCharges } from './stay.js'
 import type {
   Booking, BookingSource, Client, ClientKind, Invoice, Property,
   PropertyStatus, PropertyType, Role, TeamMember, TenancyMode,
@@ -54,6 +55,9 @@ export interface PropertyDraft {
   lat: number | null
   lng: number | null
   notes: string
+  /** The owner's client record, or empty for a unit of your own. */
+  landlordId: string
+  managementFeePct: number
 }
 
 export const AMENITY_CHOICES = (type: PropertyType) =>
@@ -78,6 +82,8 @@ export const emptyPropertyDraft = (managerId: string): PropertyDraft => ({
   lat: null,
   lng: null,
   notes: '',
+  landlordId: '',
+  managementFeePct: 10,
 })
 
 export const propertyDraftFrom = (p: Property): PropertyDraft => ({
@@ -99,6 +105,8 @@ export const propertyDraftFrom = (p: Property): PropertyDraft => ({
   lat: p.address.lat,
   lng: p.address.lng,
   notes: p.notes,
+  landlordId: p.landlordId ?? '',
+  managementFeePct: p.landlordId ? p.managementFeePct : 10,
 })
 
 /* The schematic map plots normalised coordinates rather than real ones.
@@ -140,13 +148,14 @@ export function newProperty(draft: PropertyDraft, existing: Property[]): Propert
     price: Math.max(0, Math.round(draft.price)),
     currency: 'UGX',
     managerId: draft.managerId,
-    // An unlet unit has no track record yet; it earns its rating in use.
     rating: 0,
     availableFrom: draft.status === 'available' ? draft.availableFrom : null,
     acquiredOn: iso(TODAY),
     yieldPct: 0,
     notes: draft.notes.trim(),
     photoSeed: Math.floor(Math.random() * 10_000),
+    landlordId: draft.landlordId || null,
+    managementFeePct: draft.landlordId ? draft.managementFeePct : 0,
     documents: [],
     occupancyHistory: [],
     maintenanceNotes: [],
@@ -170,6 +179,8 @@ export function editProperty(existing: Property, draft: PropertyDraft): Property
     managerId: draft.managerId,
     availableFrom: draft.status === 'available' ? draft.availableFrom : null,
     notes: draft.notes.trim(),
+    landlordId: draft.landlordId || null,
+    managementFeePct: draft.landlordId ? draft.managementFeePct : 0,
   }
 }
 
@@ -213,15 +224,7 @@ export function newClient(draft: ClientDraft): Client {
     idDocuments: [],
     notes: draft.notes.trim(),
     emergencyContact: draft.emergencyContact.trim(),
-    communications: [{
-      id: uid('cm'),
-      channel: 'note',
-      direction: 'outbound',
-      subject: 'Client added',
-      preview: `${draft.name.trim()} added to the portfolio.`,
-      at: iso(TODAY),
-      author: 'You',
-    }],
+    communications: [],
     lifetimeValue: 0,
     rating: 0,
   }
@@ -257,9 +260,8 @@ export const emptyBookingDraft = (propertyId: string, clientId: string): Booking
   end: addMonths(iso(TODAY), 12),
   rate: 0,
   deposit: 0,
-  /* A rental is open-ended, so the advance is what protects the owner from a
-     tenant leaving after a month. Three is the floor the business works to. */
-  advanceMonths: 3,
+  /* Three is the most that may be required, and what is usually asked. */
+  advanceMonths: LAW.advanceMonths,
   noticeDays: 60,
   guests: 2,
   source: 'direct',
@@ -285,13 +287,12 @@ export function applyPropertyTerms(property: Property, draft: BookingDraft): Boo
     mode: property.mode,
     rate: property.price,
     deposit: depositFor(property),
-    advanceMonths: advanceFloor(property.mode) || draft.advanceMonths,
     ...timesFor(property.mode),
   }
 }
 
-/** Months of rent an agreement of this shape takes up front. */
-export const advanceFloor = (mode: TenancyMode) => (mode === 'rental' ? 3 : 0)
+/** The fewest months a rental opens with. The first is always charged. */
+export const advanceFloor = (mode: TenancyMode) => (mode === 'rental' ? 1 : 0)
 
 export function newBooking(draft: BookingDraft, existing: Booking[]): Booking {
   const n = nextNumber(existing.map((b) => b.reference), /^ALT-(\d+)$/, 4000)
@@ -324,6 +325,8 @@ export function newBooking(draft: BookingDraft, existing: Booking[]): Booking {
        a thing somebody does, not a date passing. */
     arrivedOn: null,
     departedOn: null,
+    noticeGivenOn: null,
+    leavingOn: null,
     notes: draft.notes.trim(),
     createdAt: iso(TODAY),
   }
@@ -334,10 +337,14 @@ export function newBooking(draft: BookingDraft, existing: Booking[]): Booking {
  * either the advance that opens a rental or the first period's rent. Both
  * are issued unpaid — recording the payment is a separate, deliberate act.
  */
-export function openingCharges(booking: Booking, existing: Invoice[]): Invoice[] {
-  const n = nextNumber(existing.map((i) => i.number), /^ALT-INV-(\d+)$/, 5000)
+export function openingCharges(
+  booking: Pick<Booking, 'id' | 'reference' | 'propertyId' | 'clientId' | 'mode' | 'start' | 'end'
+    | 'rate' | 'deposit' | 'advanceMonths'>,
+  /** The first invoice number free to use. */
+  n: number,
+  issuedOn: string = iso(TODAY),
+): Invoice[] {
   const out: Invoice[] = []
-  const issuedOn = iso(TODAY)
   const dueOn = booking.start > issuedOn ? booking.start : issuedOn
 
   if (booking.deposit > 0) {
@@ -356,10 +363,11 @@ export function openingCharges(booking: Booking, existing: Invoice[]): Invoice[]
       earnsFrom: dueOn,
       earnsTo: addMonths(dueOn, 1),
       paidAmount: 0,
-      status: dueOn < issuedOn ? 'overdue' : 'pending',
+      status: 'pending',
       method: null,
       paidOn: null,
-      memo: 'Refundable security deposit — held in client account',
+      memo: `Refundable security deposit — ${booking.reference}`,
+      payments: [],
     })
   }
 
@@ -387,7 +395,7 @@ export function openingCharges(booking: Booking, existing: Invoice[]): Invoice[]
       earnsFrom,
       earnsTo,
       paidAmount: 0,
-      status: dueOn < issuedOn ? 'overdue' : 'pending',
+      status: 'pending',
       method: null,
       paidOn: null,
       memo: booking.mode === 'rental'
@@ -395,6 +403,7 @@ export function openingCharges(booking: Booking, existing: Invoice[]): Invoice[]
         : booking.mode === 'short_stay'
           ? `${Math.max(1, nights)}-night stay — ${booking.reference}`
           : `First month's rent — ${booking.reference}`,
+      payments: [],
     })
   }
 
@@ -424,10 +433,11 @@ export function openingCharges(booking: Booking, existing: Invoice[]): Invoice[]
  */
 export function rentFallingDue(
   booking: Pick<Booking, 'id' | 'reference' | 'propertyId' | 'clientId' | 'mode' | 'status'
-    | 'rate' | 'start' | 'end' | 'departedOn'>,
+    | 'rate' | 'start' | 'end' | 'departedOn'> & { leavingOn?: string | null },
   invoices: Invoice[],
   today: string,
-  existingNumbers: string[],
+  /** The first invoice number free to use. */
+  first: number,
   leadDays = 0,
 ): Invoice[] {
   if (booking.mode === 'short_stay' || booking.status === 'cancelled' || booking.departedOn) return []
@@ -439,7 +449,10 @@ export function rentFallingDue(
   const horizon = iso(addDays(today, leadDays))
   const covers = (day: string) => charges.some((c) => c.earnsFrom <= day && day < c.earnsTo)
 
-  let n = nextNumber(existingNumbers, /^ALT-INV-(\d+)$/, 5000)
+  /* Somebody who has given notice is billed to the day they said they
+     will go, not for a month they will not be there. */
+  const until = [booking.end, booking.leavingOn].filter((d): d is string => !!d).sort()[0] ?? null
+  let n = first
   const out: Invoice[] = []
 
   /* The first period that starts at or after what is already covered. */
@@ -449,9 +462,9 @@ export function rentFallingDue(
   for (let guard = 0; guard < 240; guard += 1, k += 1) {
     const from = addMonths(booking.start, k)
     if (from > horizon) break
-    if (booking.end && from >= booking.end) break
+    if (until && from >= until) break
     const full = addMonths(booking.start, k + 1)
-    const to = booking.end && booking.end < full ? booking.end : full
+    const to = until && until < full ? until : full
     if (covers(from)) continue
 
     const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000)
@@ -480,6 +493,7 @@ export function rentFallingDue(
       memo: to === full
         ? `Rent for ${month} — ${booking.reference}`
         : `Rent for ${month}, ${days} of ${whole} days — ${booking.reference}`,
+      payments: [],
     })
   }
   return out
@@ -523,14 +537,15 @@ export function settlementCharges(
   booking: Booking,
   invoices: Invoice[],
   on: string,
-  existing: Invoice[],
+  /** The first invoice number free to use. */
+  first: number,
+  issuedOn: string = iso(TODAY),
 ): Invoice[] {
   const settlement = settleStay(booking, invoices, on)
   if (!settlement.adjusts) return []
 
   const charges = timeCharges(invoices, booking.id)
-  const issuedOn = iso(TODAY)
-  let n = nextNumber(existing.map((i) => i.number), /^ALT-INV-(\d+)$/, 5000)
+  let n = first
   const out: Invoice[] = []
 
   const raise = (
@@ -560,13 +575,14 @@ export function settlementCharges(
       method: null,
       paidOn: null,
       memo,
+      payments: [],
     })
   }
 
   for (const w of settlement.unused) {
     raise(
       'credit_note',
-      Math.round(valueOver(charges, w)),
+      Math.round(creditable(invoices, booking.id, w)),
       w.from, w.to,
       creditNote(w.days, booking.reference),
     )

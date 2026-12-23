@@ -22,15 +22,18 @@ import { readPortfolio } from './db/read.js'
 import { missingMigrations } from './db/applied.js'
 import { classify, explain, rootCause } from './db/fault.js'
 import {
-  BadInput, Conflict, NotFound, raiseDueRent, addBooking, addClient, addMaintenance, addMember, addNote,
-  addProperty, checkIn, checkOut, deleteBooking, deleteClient, deleteMember, deleteProperty,
-  grantPortalAccess, recordPayment, revokePortalAccess, sendReminder,
-  reassignMaintenance, setMaintenanceStatus, setPropertyStatus, updateBooking, updateClient,
-  updateMember,
-  updateProperty, updateReminders, type Workspace,
+  BadInput, Conflict, NotFound, addBooking, addCharge, addClient, addDocument, addExpense,
+  addMaintenance, addMember, addNote, addProperty, cancelBooking, checkIn, checkOut, deductDeposit,
+  deleteBooking, deleteClient, deleteDocument, deleteExpense, deleteMember, deleteProperty,
+  documentKind, giveNotice, grantPortalAccess, markNotifications, raiseDueRent, readDocument,
+  reassignMaintenance, recordPayment, refundDeposit, reportRepair, revokePortalAccess, sendReminder,
+  setMaintenanceStatus, setPropertyStatus, updateBooking, updateBusiness, updateClient, updateExpense,
+  updateMember, updateProperty, updateReminders, voidPayment, waiveCharge, withdrawNotice,
+  type Workspace,
 } from './mutations.js'
-import type { Booking, Client, Invoice, PaymentMethod, Property, TeamMember } from '../src/lib/types.js'
-import { PAYMENT_METHODS } from '../src/lib/types.js'
+import { dayOrNull } from './validate.js'
+import type { Client, Property, TeamMember } from '../src/lib/types.js'
+import { MAX_FILE_BYTES } from '../src/lib/types.js'
 import { ALL_PERMISSIONS, type Permission } from '../src/lib/rbac.js'
 import {
   Forbidden, LastWayIn, NotLinked, OAUTH_COOKIE, MIN_PASSWORD,
@@ -156,7 +159,7 @@ export function createApp(db: Db, driver: string) {
    * receive them and then merely have them hidden.
    */
   const withPortfolio = (tx: Db, w: Workspace, res: Response, req: Authed) =>
-    readPortfolio(tx, w.organizationId, dayIn(w.timezone)).then((portfolio) => res.json(visibleTo(portfolio, req)))
+    readPortfolio(tx, w.organizationId, dayIn(w.timezone), w.memberId).then((portfolio) => res.json(visibleTo(portfolio, req)))
 
   /* Channels that carry correspondence with the client. Everything else
      is the staff's own workflow log — 'note' covers internal notes, the
@@ -181,6 +184,17 @@ export function createApp(db: Db, driver: string) {
       communications: client.communications
         .filter((entry) => TENANT_CHANNELS.has(entry.channel)),
     })),
+    /* What the landlord pays, who owns the building and what the manager
+       charges for it are between those two. */
+    expenses: [],
+    properties: portfolio.properties.map((property: Property) => ({
+      ...property, notes: '', landlordId: null, managementFeePct: 0, price: 0,
+      documents: [], occupancyHistory: [], maintenanceNotes: [],
+    })),
+    maintenance: portfolio.maintenance.map((job) => ({
+      ...job, vendor: '', estimatedCost: 0, actualCost: null,
+      timeline: job.timeline.map((e) => ({ ...e, label: e.label.replace(/ · .*$/, '') })),
+    })),
   })
 
   const visibleTo = (portfolio: Awaited<ReturnType<typeof readPortfolio>>, req: Authed) => {
@@ -197,7 +211,19 @@ export function createApp(db: Db, driver: string) {
       out = {
         ...out,
         invoices: [],
+        expenses: [],
         clients: out.clients.map((client: Client) => ({ ...client, lifetimeValue: 0 })),
+      }
+    }
+    if (viewer?.membership && viewer.membership.role !== 'tenant' && !viewer.permissions.has('view:clients')) {
+      /* The name stays, because an agreement has to say whose it is. How
+         to reach them, their papers and what was written about them go. */
+      out = {
+        ...out,
+        clients: out.clients.map((client: Client) => ({
+          ...client, email: '', phone: '', nationality: '', notes: '', emergencyContact: '',
+          idDocuments: [], communications: [], lifetimeValue: 0,
+        })),
       }
     }
     return out
@@ -856,51 +882,89 @@ export function createApp(db: Db, driver: string) {
   app.get('/api/portfolio', requirePermission('view:dashboard'), catchUpRent,
     inWorkspace((tx, w, req, res) => withPortfolio(tx, w, res, req)))
 
-  /* An amount, a method and a date may be given; each falls back to what
-     the one-press "Record payment" in the ledger has always meant —
-     settle the rest of it, today, however it was last paid. Only the
-     figures are read from the body; what the charge is worth is the
-     ledger's business. */
-  app.post('/api/invoices/:id/payment', requirePermission('edit:payments'),
+  /** A write that answers with the portfolio it leaves behind. */
+  const change = (fn: (tx: Db, w: Workspace, req: Authed) => Promise<unknown>) =>
     inWorkspace(async (tx, w, req, res) => {
-      const body = (req.body ?? {}) as Record<string, unknown>
-      const amount = body.amount === undefined || body.amount === null
-        ? undefined
-        : Number(body.amount)
-      if (amount !== undefined && !Number.isFinite(amount)) {
-        throw new BadRequest('A payment amount has to be a number.')
-      }
-      const method = body.method === undefined || body.method === null
-        ? undefined
-        : String(body.method)
-      if (method !== undefined && !PAYMENT_METHODS.includes(method as PaymentMethod)) {
-        throw new BadRequest(`A payment method has to be one of ${PAYMENT_METHODS.join(', ')}.`)
-      }
-      await recordPayment(tx, w, param(req, 'id'), {
-        amount,
-        method: method as PaymentMethod | undefined,
-        paidOn: body.paidOn === undefined || body.paidOn === null
-          ? undefined
-          : String(body.paidOn),
-      })
+      await fn(tx, w, req)
       return withPortfolio(tx, w, res, req)
-    }))
+    })
 
-  app.post('/api/invoices/:id/reminder', requirePermission('edit:payments'),
-    inWorkspace(async (tx, w, req, res) => {
-      await sendReminder(tx, w, param(req, 'id'))
-      return withPortfolio(tx, w, res, req)
-    }))
+  /* ------------------------------ money ------------------------------ */
+
+  const books = requirePermission('edit:payments')
+
+  app.post('/api/invoices', books, change((tx, w, req) => addCharge(tx, w, req.body)))
+  app.post('/api/invoices/:id/payment', books,
+    change((tx, w, req) => recordPayment(tx, w, param(req, 'id'), req.body)))
+  app.post('/api/invoices/:id/waive', books,
+    change((tx, w, req) => waiveCharge(tx, w, param(req, 'id'), req.body)))
+  app.post('/api/invoices/:id/reminder', books,
+    change((tx, w, req) => sendReminder(tx, w, param(req, 'id'), req.body?.channel)))
+  app.post('/api/payments/:id/void', books,
+    change((tx, w, req) => voidPayment(tx, w, param(req, 'id'), req.body)))
+  app.post('/api/bookings/:id/deposit/refund', books,
+    change((tx, w, req) => refundDeposit(tx, w, param(req, 'id'), req.body)))
+  app.post('/api/bookings/:id/deposit/deduct', books,
+    change((tx, w, req) => deductDeposit(tx, w, param(req, 'id'), req.body)))
+  app.post('/api/expenses', books, change((tx, w, req) => addExpense(tx, w, req.body)))
+  app.put('/api/expenses/:id', books, change((tx, w, req) => updateExpense(tx, w, param(req, 'id'), req.body)))
+  app.delete('/api/expenses/:id', books, change((tx, w, req) => deleteExpense(tx, w, param(req, 'id'))))
+
+  /* ---------------------------- documents ---------------------------- *
+   * The file is the body of the request, as it is on disk, so four
+   * megabytes stay four megabytes. The name and kind ride in the query.
+   * ------------------------------------------------------------------- */
+
+  const upload = (kind: 'property' | 'client') => [
+    requirePermission(kind === 'property' ? 'edit:properties' : 'edit:clients'),
+    express.raw({ type: () => true, limit: MAX_FILE_BYTES }),
+    change((tx, w, req) => addDocument(
+      tx, w, { kind, id: param(req, 'id') },
+      { name: req.query.name, category: req.query.category }, req.body,
+    )),
+  ] as const
+  app.post('/api/properties/:id/documents', ...upload('property'))
+  app.post('/api/clients/:id/documents', ...upload('client'))
+
+  const mayTouch = (req: Authed, permission: Permission) => {
+    if (!requireViewer(req).permissions.has(permission)) throw new Forbidden('Your role does not allow this.')
+  }
+
+  app.get('/api/documents/:id/file', inWorkspace(async (tx, w, req, res) => {
+    const id = param(req, 'id')
+    const kind = await documentKind(tx, w, id)
+    /* A tenant reaches the papers on their own record, and the database
+       has already hidden every other one from this lookup. */
+    if (requireViewer(req).membership?.role === 'tenant') {
+      if (kind !== 'client') throw new NotFound('That document was not found.')
+    } else mayTouch(req, kind === 'property' ? 'view:properties' : 'view:clients')
+    const file = await readDocument(tx, w, id, kind)
+    res.attachment(file.filename)
+    res.type(file.mime)
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' })
+    res.send(file.content)
+  }))
+
+  app.delete('/api/documents/:id', change(async (tx, w, req) => {
+    const id = param(req, 'id')
+    const kind = await documentKind(tx, w, id)
+    mayTouch(req, kind === 'property' ? 'edit:properties' : 'edit:clients')
+    await deleteDocument(tx, id, kind)
+  }))
+
+  /* Anybody signed in keeps their own place in their notifications. */
+  app.post('/api/notifications/read', change((tx, w, req) => markNotifications(tx, w, req.body)))
+
+  app.post('/api/portal/maintenance', change(async (tx, w, req) => {
+    const membership = requireMembership(req)
+    if (membership.role !== 'tenant' || !membership.clientId) {
+      throw new Forbidden('Your role does not allow this.')
+    }
+    await reportRepair(tx, w, membership.clientId, req.body)
+  }))
 
   app.patch('/api/properties/:id/status', requirePermission('edit:properties'),
-    inWorkspace(async (tx, w, req, res) => {
-      const status = req.body?.status
-      if (typeof status !== 'string' || !status) {
-        throw new BadRequest('Say which status to set.')
-      }
-      await setPropertyStatus(tx, w, param(req, 'id'), status as Property['status'])
-      return withPortfolio(tx, w, res, req)
-    }))
+    change((tx, w, req) => setPropertyStatus(tx, w, param(req, 'id'), req.body?.status)))
 
   app.patch('/api/maintenance/:id/status', requirePermission('edit:maintenance'),
     inWorkspace(async (tx, w, req, res) => {
@@ -933,51 +997,14 @@ export function createApp(db: Db, driver: string) {
     }))
 
   app.post('/api/clients/:id/notes', requirePermission('edit:clients'),
-    inWorkspace(async (tx, w, req, res) => {
-      /* A string, not whatever coerces to one: an object used to be
-         saved as "[object Object]". */
-      if (req.body?.text !== undefined && typeof req.body.text !== 'string') {
-        throw new BadRequest('A note has to be text.')
-      }
-      const text = String(req.body?.text ?? '').trim()
-      if (!text) return res.status(400).json({ error: 'A note cannot be empty.' })
-      await addNote(tx, w, param(req, 'id'), text)
-      return withPortfolio(tx, w, res, req)
-    }))
+    change((tx, w, req) => addNote(tx, w, param(req, 'id'), req.body?.text)))
 
   /* ------------------------- creating records ------------------------ *
-   * The client sends a record the factories in src/lib/create.ts already
-   * completed. These routes check the shape they depend on so a malformed
-   * payload is a 400 here rather than a constraint violation deeper down,
-   * and leave the domain rules themselves to the schema.
+   * The writers in records.ts read each field by name and check it, so
+   * these routes only say who may call them.
    * ------------------------------------------------------------------- */
 
   class BadRequest extends Error {}
-
-  /**
-   * A pin is two numbers on the planet, or nothing at all.
-   *
-   * The database refuses a half-set pair and anything off the globe, but
-   * a string where a number belongs would reach the driver as a type
-   * error and come back as a 500 — which reads as "the server broke"
-   * rather than "that is not a coordinate". Both are normalised to null
-   * here so the map can be left unset without ceremony.
-   */
-  function requirePin(body: Property) {
-    const { lat, lng } = body.address as { lat?: unknown; lng?: unknown }
-    if (lat === undefined || lat === null || lng === undefined || lng === null) {
-      body.address.lat = null
-      body.address.lng = null
-      return
-    }
-    if (typeof lat !== 'number' || typeof lng !== 'number'
-        || !Number.isFinite(lat) || !Number.isFinite(lng)) {
-      throw new BadRequest('That is not a location.')
-    }
-    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-      throw new BadRequest('That location is not on the map.')
-    }
-  }
 
   /** Throws unless `value` is an object carrying every named string field. */
   function requireShape(value: unknown, fields: string[], what: string) {
@@ -993,51 +1020,23 @@ export function createApp(db: Db, driver: string) {
   }
 
   app.post('/api/properties', requirePermission('edit:properties'),
-    inWorkspace(async (tx, w, req, res) => {
-      const body = req.body as Property
-      requireShape(body, ['id', 'code', 'name', 'type', 'mode', 'status', 'managerId'], 'property')
-      if (!body.address?.line1) throw new BadRequest('A property needs an address.')
-      requirePin(body)
-      await addProperty(tx, w, body)
-      return withPortfolio(tx, w, res, req)
-    }))
-
+    change((tx, w, req) => addProperty(tx, w, req.body)))
   app.put('/api/properties/:id', requirePermission('edit:properties'),
-    inWorkspace(async (tx, w, req, res) => {
-      const body = req.body as Property
-      requireShape(body, ['name', 'type', 'mode', 'status', 'managerId'], 'property')
-      if (!body.address?.line1) throw new BadRequest('A property needs an address.')
-      requirePin(body)
-      await updateProperty(tx, w, param(req, 'id'), body)
-      return withPortfolio(tx, w, res, req)
-    }))
-
+    change((tx, w, req) => updateProperty(tx, w, param(req, 'id'), req.body)))
   app.post('/api/clients', requirePermission('edit:clients'),
-    inWorkspace(async (tx, w, req, res) => {
-      const body = req.body as Client
-      requireShape(body, ['id', 'name', 'kind', 'status'], 'client')
-      await addClient(tx, w, body)
-      return withPortfolio(tx, w, res, req)
-    }))
-
-  app.post('/api/bookings', requirePermission('edit:bookings'),
-    inWorkspace(async (tx, w, req, res) => {
-      const { booking, invoices } = (req.body ?? {}) as { booking: Booking; invoices: Invoice[] }
-      requireShape(booking, ['id', 'reference', 'propertyId', 'clientId', 'mode', 'status', 'start'], 'agreement')
-      if (booking.mode !== 'rental' && !booking.end) {
-        throw new BadRequest('Only a rental may be open-ended; give the agreement an end date.')
-      }
-      await addBooking(tx, w, booking, Array.isArray(invoices) ? invoices : [])
-      return withPortfolio(tx, w, res, req)
-    }))
-
+    change((tx, w, req) => addClient(tx, w, req.body)))
   app.put('/api/clients/:id', requirePermission('edit:clients'),
-    inWorkspace(async (tx, w, req, res) => {
-      const body = req.body as Client
-      requireShape(body, ['name', 'kind', 'status'], 'client')
-      await updateClient(tx, w, param(req, 'id'), body)
-      return withPortfolio(tx, w, res, req)
-    }))
+    change((tx, w, req) => updateClient(tx, w, param(req, 'id'), req.body)))
+  app.post('/api/bookings', requirePermission('edit:bookings'),
+    change((tx, w, req) => addBooking(tx, w, req.body?.booking)))
+
+  const lettings = requirePermission('edit:bookings')
+  app.post('/api/bookings/:id/cancel', lettings,
+    change((tx, w, req) => cancelBooking(tx, w, param(req, 'id'), req.body)))
+  app.post('/api/bookings/:id/notice', lettings,
+    change((tx, w, req) => giveNotice(tx, w, param(req, 'id'), req.body)))
+  app.delete('/api/bookings/:id/notice', lettings,
+    change((tx, w, req) => withdrawNotice(tx, w, param(req, 'id'))))
 
   /* Arriving and leaving. Separate from editing the agreement, because
      they are things that happen rather than terms that change — and the
@@ -1045,37 +1044,27 @@ export function createApp(db: Db, driver: string) {
      Monday can still be recorded as the Friday it actually was. */
   app.post('/api/bookings/:id/check-in', requirePermission('edit:bookings'),
     inWorkspace(async (tx, w, req, res) => {
-      const on = String(req.body?.on ?? '').trim() || undefined
-      if (on && !/^\d{4}-\d{2}-\d{2}$/.test(on)) throw new BadRequest('That is not a date.')
+      const on = dayOrNull(req.body?.on, 'the date') ?? undefined
       await checkIn(tx, w, param(req, 'id'), on)
       return withPortfolio(tx, w, res, req)
     }))
 
   app.post('/api/bookings/:id/check-out', requirePermission('edit:bookings'),
     inWorkspace(async (tx, w, req, res) => {
-      const on = String(req.body?.on ?? '').trim() || undefined
-      if (on && !/^\d{4}-\d{2}-\d{2}$/.test(on)) throw new BadRequest('That is not a date.')
+      const on = dayOrNull(req.body?.on, 'the date') ?? undefined
       /* Whether to reconcile the bill against the days actually spent.
          The request may turn it off — a manager waiving a refund on a
          late cancellation is a real decision — but it may never say what
          the adjustment is worth. That is worked out from the ledger. */
       const settle = req.body?.settle !== false
       const settled = await checkOut(tx, w, param(req, 'id'), on, settle)
-      const portfolio = await readPortfolio(tx, w.organizationId, dayIn(w.timezone))
+      const portfolio = await readPortfolio(tx, w.organizationId, dayIn(w.timezone), w.memberId)
       res.json({ ...visibleTo(portfolio, req), settled })
       return undefined
     }))
 
-  app.put('/api/bookings/:id', requirePermission('edit:bookings'),
-    inWorkspace(async (tx, w, req, res) => {
-      const body = req.body as Booking
-      requireShape(body, ['propertyId', 'clientId', 'mode', 'status', 'start'], 'agreement')
-      if (body.mode !== 'rental' && !body.end) {
-        throw new BadRequest('Only a rental may be open-ended; give the agreement an end date.')
-      }
-      await updateBooking(tx, w, param(req, 'id'), body)
-      return withPortfolio(tx, w, res, req)
-    }))
+  app.put('/api/bookings/:id', lettings,
+    change((tx, w, req) => updateBooking(tx, w, param(req, 'id'), req.body)))
 
   app.delete('/api/properties/:id', requirePermission('edit:properties'),
     inWorkspace(async (tx, w, req, res) => {
@@ -1347,6 +1336,12 @@ export function createApp(db: Db, driver: string) {
     res.json({ organizations: rows })
   }))
 
+  app.put('/api/settings/business', requirePermission('manage:settings'),
+    change((tx, w, req) => {
+      ownerOnly(req, 'change the business details')
+      return updateBusiness(tx, w, req.body)
+    }))
+
   app.put('/api/settings/reminders', requirePermission('manage:settings'),
     inWorkspace(async (tx, w, req, res) => {
       await updateReminders(tx, w, req.body ?? {})
@@ -1409,7 +1404,8 @@ export function createApp(db: Db, driver: string) {
       e = e.cause
     }
     const violation = chain.find((m) => /violates .*constraint/i.test(m))
-    console.error(err)
+    // A request the parser turned away is not a fault worth a stack trace.
+    if (!((err as { status?: number }).status && (err as { status: number }).status < 500)) console.error(err)
     /* A row-level policy saying no is a refusal, not a fault. It used to
        fall through to the 500 below and arrive with the statement and its
        parameters attached. The database's own words name tables and

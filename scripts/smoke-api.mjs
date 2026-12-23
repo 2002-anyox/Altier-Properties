@@ -379,7 +379,11 @@ try {
   const madeBooking = await get('/bookings', json({ booking, invoices: [charge] })).then((r) => r.json())
   const storedBooking = madeBooking.bookings?.find((b) => b.id === booking.id)
   ok(storedBooking?.end === null, `open-ended rental kept its null end (${storedBooking?.end})`)
-  ok(!!madeBooking.invoices?.find((i) => i.id === charge.id), 'opening charge raised with the agreement')
+  const opening = madeBooking.invoices?.filter((i) => i.bookingId === booking.id) ?? []
+  ok(opening.some((i) => i.type === 'advance' && i.amount === 7_500_000)
+     && opening.some((i) => i.type === 'deposit' && i.amount === 2_500_000) && opening.length === 2,
+     `the server raises the opening charges itself (${opening.map((i) => `${i.type} ${i.amount}`).join(', ')})`)
+  ok(!madeBooking.invoices?.some((i) => i.id === charge.id), 'and takes none from the request')
 
   /* An agreement sent with no rate and no charges. It used to be stored
      exactly as written: a unit let at nothing, with nothing billed for
@@ -424,17 +428,15 @@ try {
   await get('/properties', json(secondProperty))
   const doomed = await get('/bookings', json({
     booking: {
-      ...booking, id: `b-rb-${stamp}`, reference: `RB-${stamp}`,
-      propertyId: secondProperty.id, clientId: third.id,
+      ...booking, id: `b-rb-${stamp}`, propertyId: secondProperty.id, clientId: third.id,
+      mode: 'long_term', start: today, end: '2020-01-01',
     },
-    invoices: [{
-      ...charge, id: `i-rb-${stamp}`, number: `RB-INV-${stamp}`,
-      clientId: third.id, propertyId: secondProperty.id, bookingId: `b-rb-${stamp}`,
-      // earns_to before earns_from — the schema must refuse it.
-      earnsFrom: today, earnsTo: '2020-01-01',
-    }],
   }))
-  ok(doomed.status === 422, `an invalid charge rejects the agreement as 422 (got ${doomed.status})`)
+  ok(doomed.status === 400, `an agreement that ends before it starts is refused as 400 (got ${doomed.status})`)
+  const negative = await get('/bookings', json({
+    booking: { ...booking, id: `b-rb-${stamp}`, propertyId: secondProperty.id, clientId: third.id, rate: -5 },
+  }))
+  ok(negative.status === 400, `and so is a negative rent (got ${negative.status})`)
   const afterRollback = await get('/portfolio').then((r) => r.json())
   ok(afterRollback.properties.find((p) => p.id === secondProperty.id)?.status === 'available',
      'the rejected agreement left the property untouched')
@@ -547,7 +549,7 @@ try {
   }
 
   const runStay = async (label, { nights, leaveAfter, rate = 200_000 }) => {
-    const from = plusDays(today, -nights)
+    const from = plusDays(today, -Math.max(nights, leaveAfter))
     const unit = await unitFor(label)
     const stayBooking = {
       id: `b-${label}-${stamp}`, reference: `${label.toUpperCase()}-${stamp}`,
@@ -557,23 +559,17 @@ try {
       guests: 2, source: 'direct', checkIn: '15:00', checkOut: '11:00',
       notes: '', createdAt: today,
     }
-    const stayCharge = {
-      id: `i-${label}-${stamp}`, number: `${label.toUpperCase()}-INV-${stamp}`,
-      propertyId: unit.id, clientId: third.id, bookingId: stayBooking.id,
-      type: 'booking', issuedOn: from, dueOn: from, amount: rate * nights,
-      earnsFrom: from, earnsTo: plusDays(from, nights),
-      paidAmount: 0, status: 'pending', method: null, paidOn: null,
-      memo: `${nights}-night stay`,
-    }
-    await get('/bookings', json({ booking: stayBooking, invoices: [stayCharge] }))
+    const opened = await get('/bookings', json({ booking: stayBooking })).then((r) => r.json())
+    const sent = opened.invoices.find((i) => i.bookingId === stayBooking.id)
     await get(`/bookings/${stayBooking.id}/check-in`, json({ on: from }))
     const out = await get(`/bookings/${stayBooking.id}/check-out`, json({ on: plusDays(from, leaveAfter) }))
     const body = await out.json()
     return {
       booking: stayBooking,
+      sent,
       settled: body.settled,
       raised: (body.invoices ?? []).filter(
-        (i) => i.bookingId === stayBooking.id && i.id !== stayCharge.id,
+        (i) => i.bookingId === stayBooking.id && i.id !== sent.id,
       ),
     }
   }
@@ -590,6 +586,8 @@ try {
   ok(creditNote?.amount === 800_000, `carrying the four nights (${creditNote?.amount})`)
   ok(creditNote?.amount > 0, 'stored as a positive amount, as the column requires')
   ok(creditNote?.bookingId === early.booking.id, 'and tied to the agreement it adjusts')
+  ok(creditNote?.status === 'paid' && creditNote?.payments.every((x) => x.method === 'credit'),
+     'and put against the bill nobody had paid, so no refund is owed for money never received')
   ok(early.settled?.outstanding === 600_000,
      `the account nets down to the nights actually slept (${early.settled?.outstanding})`)
 
@@ -597,7 +595,7 @@ try {
      it was sent is not a bill, and this is the assertion that keeps it
      that way. */
   const ledger = await get('/portfolio').then((r) => r.json())
-  const original = ledger.invoices.find((i) => i.id === `i-early-${stamp}`)
+  const original = ledger.invoices.find((i) => i.id === early.sent.id)
   ok(original?.amount === 1_400_000,
      `the charge that was sent still says what it said (${original?.amount})`)
 
@@ -624,14 +622,7 @@ try {
     guests: 2, source: 'direct', checkIn: '15:00', checkOut: '11:00',
     notes: '', createdAt: today,
   }
-  const waivedCharge = {
-    id: `i-waived-${stamp}`, number: `WAIVED-INV-${stamp}`,
-    propertyId: waivedUnit.id, clientId: third.id, bookingId: waivedBooking.id,
-    type: 'booking', issuedOn: waivedFrom, dueOn: waivedFrom, amount: 1_400_000,
-    earnsFrom: waivedFrom, earnsTo: plusDays(waivedFrom, 7),
-    paidAmount: 0, status: 'pending', method: null, paidOn: null, memo: '7-night stay',
-  }
-  await get('/bookings', json({ booking: waivedBooking, invoices: [waivedCharge] }))
+  await get('/bookings', json({ booking: waivedBooking }))
   await get(`/bookings/${waivedBooking.id}/check-in`, json({ on: waivedFrom }))
   const waived = await get(`/bookings/${waivedBooking.id}/check-out`,
                            json({ on: plusDays(waivedFrom, 2), settle: false })).then((r) => r.json())
@@ -647,8 +638,7 @@ try {
   const forgedFrom = plusDays(today, -7)
   const forgedUnit = await unitFor('forged')
   const forgedBooking = { ...waivedBooking, id: `b-forged-${stamp}`, reference: `FORGED-${stamp}`, propertyId: forgedUnit.id, start: forgedFrom, end: plusDays(forgedFrom, 7) }
-  const forgedCharge = { ...waivedCharge, id: `i-forged-${stamp}`, number: `FORGED-INV-${stamp}`, propertyId: forgedUnit.id, bookingId: forgedBooking.id, issuedOn: forgedFrom, dueOn: forgedFrom, earnsFrom: forgedFrom, earnsTo: plusDays(forgedFrom, 7) }
-  await get('/bookings', json({ booking: forgedBooking, invoices: [forgedCharge] }))
+  await get('/bookings', json({ booking: forgedBooking }))
   await get(`/bookings/${forgedBooking.id}/check-in`, json({ on: forgedFrom }))
   const forged = await get(`/bookings/${forgedBooking.id}/check-out`, json({
     on: plusDays(forgedFrom, 3), settle: true, credit: 99_000_000, due: 0,
@@ -693,17 +683,14 @@ try {
      && chargesBefore > 0,
      `and its charges are untouched (${chargesBefore})`)
 
-  /* An end date on or before the start is not a period; the schema refuses
-     one, so the API has to refuse it first with a reason worth reading. */
-  const badRange = await get(`/bookings/${booking.id}`, put({ ...booking, status: 'completed', end: booking.start }))
-  ok(badRange.status === 409, `ending on the start date is refused as 409 (got ${badRange.status})`)
-
-  /* Which is why an agreement closed before it ran is cancelled, keeping its
-     dates — exactly what endBooking() produces. Either way the unit frees. */
-  const ended = await get(`/bookings/${booking.id}`, put({ ...booking, status: 'cancelled' }))
+  /* Over is over: the terms of a finished tenancy are what was billed. */
+  const lateEdit = await get(`/bookings/${booking.id}`, put({ ...booking, rate: 9_000_000, notes: 'left keys' }))
     .then((r) => r.json())
-  ok(ended.properties?.find((p) => p.id === property.id)?.status === 'available',
-     'closing an agreement freed the unit')
+  const afterEdit = lateEdit.bookings?.find((b) => b.id === booking.id)
+  ok(afterEdit?.rate === 2_500_000 && afterEdit?.notes === 'left keys',
+     `a finished agreement keeps its rent and takes a note (${afterEdit?.rate})`)
+  const calledOff = await get(`/bookings/${booking.id}/cancel`, json({}))
+  ok(calledOff.status === 409, `and cannot be cancelled after the fact (got ${calledOff.status})`)
 
   /* Somebody stayed in this one — checked in, checked out, credited — so
      it is history. Deleting used to destroy its unpaid charges and its
@@ -716,7 +703,7 @@ try {
   const afterKeep = await get('/portfolio').then((r) => r.json())
   ok(!!afterKeep.bookings.find((b) => b.id === booking.id), 'and it is still on file')
   ok(afterKeep.invoices.some((i) => i.bookingId === booking.id && i.type === 'credit_note'),
-     'with its credit note still owed')
+     'with its credit note on the account')
 
   /* A mistake — nobody arrived, nothing paid — is what deleting is for,
      and its charges go with it rather than leaving arrears nobody owes. */
@@ -736,6 +723,136 @@ try {
   ok(mistakeCharges.length > 0
      && mistakeCharges.every((id) => !afterUnmade.invoices.find((i) => i.id === id)),
      `and none of the ${mistakeCharges.length} charges it raised`)
+
+
+  /* ------------------------ money in and out -------------------------- *
+   * Part payments, receipts, cancelled payments, deposits held, kept and
+   * returned, and a cancelled agreement that leaves nobody chased.
+   * ------------------------------------------------------------------- */
+  {
+    const unit = { ...property, id: `p-led-${stamp}`, status: 'available', mode: 'rental', price: 1_000_000 }
+    await get('/properties', json(unit))
+    const payer = { ...client, id: `c-led-${stamp}`, name: 'Ledger Tenant', email: `led-${stamp}@example.com` }
+    await get('/clients', json(payer))
+    const lease = {
+      ...booking, id: `b-led-${stamp}`, propertyId: unit.id, clientId: payer.id,
+      rate: 1_000_000, deposit: 1_000_000, advanceMonths: 1, start: today, end: null,
+    }
+    const read = async (res) => {
+      const body = await res.json()
+      const mine = (body.invoices ?? []).filter((i) => i.bookingId === lease.id)
+      return { status: res.status, body, mine, of: (type) => mine.find((i) => i.type === type) }
+    }
+    let at = await read(await get('/bookings', json({ booking: lease })))
+    const rent = at.mine.find((i) => i.type !== 'deposit')
+    const deposit = at.of('deposit')
+
+    at = await read(await get(`/invoices/${rent.id}/payment`, json({ amount: 400_000, method: 'mobile_money', provider: 'MTN', reference: `MM${stamp}` })))
+    let now = at.mine.find((i) => i.id === rent.id)
+    ok(now.paidAmount === 400_000 && now.status === 'partial', `a part payment leaves the rest owing (${now.paidAmount}, ${now.status})`)
+    ok(/^RCT-\d{5}$/.test(now.payments[0]?.number ?? ''), `and gets a receipt number (${now.payments[0]?.number})`)
+    const tooMuch = await get(`/invoices/${rent.id}/payment`, json({ amount: 600_001 }))
+    ok(tooMuch.status === 400, `more than is owed is refused (got ${tooMuch.status})`)
+    const future = await get(`/invoices/${rent.id}/payment`, json({ amount: 1, paidOn: plusDays(today, 2) }))
+    ok(future.status === 400, `and so is a payment dated ahead (got ${future.status})`)
+    const invented = await get(`/invoices/${rent.id}/payment`, json({ amount: 1, method: 'credit' }))
+    ok(invented.status === 400, `and a method only the ledger may write (got ${invented.status})`)
+
+    const [a, b] = await Promise.all([1, 2].map(() => get(`/invoices/${rent.id}/payment`, json({ amount: 600_000 }))))
+    ok([a.status, b.status].sort().join() === '200,409', `the same balance paid twice at once is taken once (${a.status}, ${b.status})`)
+    at = await read(await get('/portfolio'))
+    now = at.mine.find((i) => i.id === rent.id)
+    ok(now.paidAmount === 1_000_000 && now.payments.length === 2, `and settles the charge with two receipts (${now.paidAmount})`)
+
+    const noReason = await get(`/payments/${now.payments[1].id}/void`, json({}))
+    ok(noReason.status === 400, `cancelling a payment needs a reason (got ${noReason.status})`)
+    at = await read(await get(`/payments/${now.payments[1].id}/void`, json({ reason: 'Entered twice' })))
+    now = at.mine.find((i) => i.id === rent.id)
+    ok(now.paidAmount === 400_000 && now.payments.length === 2 && now.payments.some((x) => x.voided?.reason === 'Entered twice'),
+       'a cancelled payment stays on record and stops counting')
+
+    await get(`/invoices/${deposit.id}/payment`, json({ method: 'cash' }))
+    at = await read(await get(`/bookings/${lease.id}/deposit/deduct`, json({ amount: 150_000, reason: 'Broken window' })))
+    const damage = at.of('maintenance_recharge')
+    ok(damage?.amount === 150_000 && damage?.status === 'paid' && damage?.payments[0]?.method === 'deposit',
+       'a deduction is a charge the tenant can read, settled from the deposit')
+    const overRefund = await get(`/bookings/${lease.id}/deposit/refund`, json({ amount: 850_001 }))
+    ok(overRefund.status === 400, `no more than is held can go back (got ${overRefund.status})`)
+    at = await read(await get(`/bookings/${lease.id}/deposit/refund`, json({ method: 'cash' })))
+    const back = at.of('deposit').payments.find((x) => x.kind === 'refund')
+    ok(back?.amount === 850_000 && /^RFD-/.test(back?.number), `the rest is returned with its own number (${back?.amount}, ${back?.number})`)
+    const again = await get(`/bookings/${lease.id}/deposit/refund`, json({}))
+    ok(again.status === 409, `and only once (got ${again.status})`)
+    const undo = await get(`/payments/${at.of('deposit').payments.find((x) => x.kind === 'payment').id}/void`, json({ reason: 'x' }))
+    ok(undo.status === 409, `a deposit already returned cannot be un-received (got ${undo.status})`)
+
+    at = await read(await get('/invoices', json({ bookingId: lease.id, type: 'utilities', amount: 80_000, memo: 'Water, March' })))
+    const water = at.of('utilities')
+    ok(water?.amount === 80_000, 'a water bill can be charged')
+    const forgedType = await get('/invoices', json({ bookingId: lease.id, type: 'credit_note', amount: 80_000, memo: 'x' }))
+    ok(forgedType.status === 400, `a credit note cannot be raised by hand (got ${forgedType.status})`)
+    at = await read(await get(`/invoices/${water.id}/waive`, json({ reason: 'Meter fault' })))
+    ok(at.mine.find((i) => i.id === water.id)?.status === 'paid'
+       && at.mine.some((i) => i.type === 'credit_note' && i.amount === 80_000 && i.status === 'paid'),
+       'and written off, with a credit note that answers for it')
+
+    /* Notice, and an agreement called off before anybody arrives. */
+    const early = await get(`/bookings/${lease.id}/notice`, json({ leavingOn: plusDays(today, -3) }))
+    ok(early.status === 400, `nobody can leave before they gave notice (got ${early.status})`)
+    at = await read(await get(`/bookings/${lease.id}/notice`, json({ leavingOn: plusDays(today, 60) })))
+    ok(at.body.bookings.find((x) => x.id === lease.id)?.leavingOn === plusDays(today, 60), 'notice records the day they leave')
+    at = await read(await get(`/bookings/${lease.id}/notice`, { method: 'DELETE' }))
+    ok(at.body.bookings.find((x) => x.id === lease.id)?.leavingOn === null, 'and can be withdrawn')
+    at = await read(await get(`/bookings/${lease.id}/cancel`, json({ reason: 'Changed their mind' })))
+    ok(at.body.bookings.find((x) => x.id === lease.id)?.status === 'cancelled', 'an agreement nobody moved in on can be cancelled')
+    const owing = at.mine.filter((i) => i.type !== 'credit_note' && i.paidAmount < i.amount)
+    ok(owing.length === 0, `and nobody is chased for it afterwards (${owing.length} still open)`)
+    const refund = at.mine.filter((i) => i.type === 'credit_note').reduce((n, i) => n + i.amount - i.paidAmount, 0)
+    ok(refund === 400_000 + 150_000, `what they had paid is owed back (${refund})`)
+
+    /* ------------------------- expenses -------------------------- */
+    const spent = await get('/expenses', json({
+      propertyId: unit.id, category: 'insurance', description: 'Fire cover', amount: 300_000, spentOn: today,
+    })).then((r) => r.json())
+    const cost = spent.expenses?.find((x) => x.propertyId === unit.id)
+    ok(cost?.amount === 300_000, 'an expense is recorded')
+    const dropped = await get(`/expenses/${cost.id}`, { method: 'DELETE' }).then((r) => r.json())
+    ok(!dropped.expenses.some((x) => x.id === cost.id), 'and removed')
+
+    /* ------------------------- documents ------------------------- */
+    const pdf = Buffer.from('%PDF-1.4\n%smoke\n')
+    const send = (path, bytes) => get(path, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: bytes })
+    const filed = await send(`/properties/${unit.id}/documents?name=Lease%20copy&category=lease`, pdf)
+    ok(filed.status === 200, `a document uploads (got ${filed.status})`)
+    const doc = (await filed.json()).properties.find((x) => x.id === unit.id)?.documents[0]
+    ok(doc?.hasFile === true && doc?.name === 'Lease copy', 'and is listed with its file')
+    const fetched = await get(`/documents/${doc.id}/file`)
+    ok(fetched.status === 200 && Buffer.from(await fetched.arrayBuffer()).equals(pdf), 'the file comes back byte for byte')
+    ok(/attachment/.test(fetched.headers.get('content-disposition') ?? '')
+       && fetched.headers.get('x-content-type-options') === 'nosniff', 'as a download, never as a page')
+    const page = await send(`/properties/${unit.id}/documents?name=x&category=lease`, Buffer.from('<html><script>1</script>'))
+    ok(page.status === 400, `a web page dressed as a document is refused (got ${page.status})`)
+    const huge = await send(`/properties/${unit.id}/documents?name=x&category=lease`, Buffer.alloc(4 * 1024 * 1024 + 10, 1))
+    ok(huge.status === 413, `and so is one too large (got ${huge.status})`)
+    const removed = await get(`/documents/${doc.id}`, { method: 'DELETE' })
+    ok(removed.status === 200 && (await get(`/documents/${doc.id}/file`)).status === 404, 'and it can be deleted')
+
+    /* --------------- business details and what was read ----------- */
+    const named = await get('/settings/business', put({ name: 'Smoke Homes', phone: '0700', email: '', address: 'Kampala', tin: '1000', paymentDetails: 'MTN 0700' })).then((r) => r.json())
+    ok(named.business?.paymentDetails === 'MTN 0700', 'the business details are kept')
+    await get('/notifications/read', json({ ids: ['n-1', 'n-2'], state: 'read' }))
+    await get('/notifications/read', json({ ids: ['n-2'], state: 'dismissed' }))
+    const reads = await get('/notifications/read', json({ ids: ['n-1'], state: 'unread' })).then((r) => r.json())
+    ok(reads.reads?.length === 1 && reads.reads[0].id === 'n-2' && reads.reads[0].dismissed, 'what was read stays read')
+
+    /* ------------------ ids that belong to somebody else ---------- */
+    const stranger = await get('/properties', json({ ...unit, id: `p-x-${stamp}`, managerId: 'tm-nobody' }))
+    ok(stranger.status === 400, `a manager who is not on the team is refused (got ${stranger.status})`)
+    const long = await get('/clients', json({ ...payer, id: `c-x-${stamp}`, notes: 'x'.repeat(5000) }))
+    ok(long.status === 400, `and so is a note of five thousand letters (got ${long.status})`)
+    const twice = await get('/clients', json(payer))
+    ok(twice.status === 409, `and the same record saved twice (got ${twice.status})`)
+  }
 
   /* A client and a property with no history at all can go. The ones above
      are now history, so these are fresh. */

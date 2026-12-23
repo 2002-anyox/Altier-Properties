@@ -16,7 +16,7 @@
  * records are whatever their own database holds.
  * ------------------------------------------------------------------ */
 
-import { DEFAULT_REMINDERS } from './defaults.js'
+import { DEFAULT_REMINDERS, EMPTY_BUSINESS } from './defaults.js'
 import type { Booking, Client, Invoice, Portfolio, Property, Role, TeamMember } from './types.js'
 
 export type DataSource = 'database' | 'unreachable'
@@ -37,6 +37,9 @@ export const emptyPortfolio = (): Portfolio => ({
   invoices: [],
   maintenance: [],
   team: [],
+  expenses: [],
+  reads: [],
+  business: EMPTY_BUSINESS,
   reminders: DEFAULT_REMINDERS,
 })
 

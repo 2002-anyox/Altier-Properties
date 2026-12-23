@@ -15,8 +15,8 @@
  * ------------------------------------------------------------------ */
 
 import {
-  bigint, bigserial, boolean, check, date, doublePrecision, index, integer, jsonb,
-  pgEnum, pgTable, primaryKey, real, text, time, timestamp, uniqueIndex,
+  bigint, bigserial, boolean, check, date, doublePrecision, index, integer,
+  customType, pgEnum, pgTable, primaryKey, real, text, time, timestamp, uniqueIndex,
 } from 'drizzle-orm/pg-core'
 import { relations, sql } from 'drizzle-orm'
 
@@ -63,10 +63,14 @@ export const chargeTypeEnum = pgEnum('charge_type', [
   'late_fee', 'maintenance_recharge', 'credit_note',
 ])
 export const paymentMethodEnum = pgEnum('payment_method', [
-  'bank_transfer', 'card', 'mobile_money', 'cash',
+  'bank_transfer', 'card', 'mobile_money', 'cash', 'cheque',
+  /* Settled out of the deposit already held, so no new money arrived. */
+  'deposit',
+  /* Settled by a credit note: both sides of it carry the same entry. */
+  'credit',
 ])
 export const documentCategoryEnum = pgEnum('document_category', [
-  'lease', 'title', 'insurance', 'inspection', 'compliance', 'invoice', 'id',
+  'lease', 'title', 'insurance', 'inspection', 'compliance', 'invoice', 'id', 'other',
 ])
 export const commChannelEnum = pgEnum('comm_channel', ['email', 'call', 'sms', 'note', 'portal'])
 export const commDirectionEnum = pgEnum('comm_direction', ['inbound', 'outbound'])
@@ -77,6 +81,8 @@ export const maintenanceStatusEnum = pgEnum('maintenance_status', [
 export const maintenanceCategoryEnum = pgEnum('maintenance_category', [
   'plumbing', 'electrical', 'hvac', 'appliance', 'structural', 'cleaning', 'safety', 'grounds',
 ])
+
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' })
 
 /** Whole units of the base currency. */
 const money = (name: string) => bigint(name, { mode: 'number' })
@@ -103,6 +109,13 @@ export const organizations = pgTable('organizations', {
      Kampala was stored as the day before, because UTC had not got there
      yet. */
   timezone: text('timezone').notNull().default('Africa/Kampala'),
+  /* The letterhead: what a receipt, a statement or an agreement prints. */
+  phone: text('phone').notNull().default(''),
+  email: text('email').notNull().default(''),
+  address: text('address').notNull().default(''),
+  tin: text('tin').notNull().default(''),
+  /** How tenants pay: a mobile money number, a bank account. */
+  paymentDetails: text('payment_details').notNull().default(''),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
@@ -382,6 +395,10 @@ export const properties = pgTable('properties', {
   yieldPct: real('yield_pct').notNull(),
   notes: text('notes').notNull(),
   photoSeed: integer('photo_seed').notNull(),
+  /** Whose unit it is, when it is managed for somebody else. */
+  landlordId: text('landlord_id'),
+  /** What the manager keeps of the rent collected, as a percentage. */
+  managementFeePct: real('management_fee_pct').notNull().default(0),
 }, (t) => [
   index('properties_status_idx').on(t.status),
   /* A reference number belongs to a workspace, not to the world: every
@@ -427,6 +444,40 @@ export const propertyDocuments = pgTable('property_documents', {
   uploadedAt: date('uploaded_at', { mode: 'string' }).notNull(),
   uploadedBy: text('uploaded_by').notNull(),
 }, (t) => [index('property_documents_property_idx').on(t.propertyId)])
+
+/**
+ * The file behind a document, kept apart from the row describing it so
+ * that listing documents never reads their contents.
+ */
+export const documentFiles = pgTable('document_files', {
+  organizationId: text('organization_id').notNull()
+    .references(() => organizations.id, { onDelete: 'cascade' }),
+  id: text('id').primaryKey(),
+  propertyDocumentId: text('property_document_id').unique()
+    .references(() => propertyDocuments.id, { onDelete: 'cascade' }),
+  clientDocumentId: text('client_document_id').unique(),
+  mime: text('mime').notNull(),
+  content: bytea('content').notNull(),
+})
+
+/** What a unit costs to run, besides the repairs logged as jobs. */
+export const expenses = pgTable('expenses', {
+  organizationId: text('organization_id').notNull()
+    .references(() => organizations.id, { onDelete: 'cascade' }),
+  id: text('id').primaryKey(),
+  propertyId: text('property_id').notNull().references(() => properties.id, { onDelete: 'cascade' }),
+  category: text('category').notNull(),
+  description: text('description').notNull(),
+  vendor: text('vendor').notNull().default(''),
+  reference: text('reference').notNull().default(''),
+  amount: money('amount').notNull(),
+  spentOn: date('spent_on', { mode: 'string' }).notNull(),
+  recordedBy: text('recorded_by').notNull().default(''),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('expenses_org_idx').on(t.organizationId, t.spentOn),
+  index('expenses_property_idx').on(t.propertyId),
+])
 
 /* ------------------------------ clients ---------------------------- */
 export const clients = pgTable('clients', {
@@ -521,6 +572,9 @@ export const bookings = pgTable('bookings', {
      should say which. */
   arrivedOn: date('arrived_on', { mode: 'string' }),
   departedOn: date('departed_on', { mode: 'string' }),
+  /* Notice, once given: the day it was given and the day they will go. */
+  noticeGivenOn: date('notice_given_on', { mode: 'string' }),
+  leavingOn: date('leaving_on', { mode: 'string' }),
 
   notes: text('notes').notNull(),
   createdAt: date('created_at', { mode: 'string' }).notNull(),
@@ -583,6 +637,38 @@ export const invoices = pgTable('invoices', {
   check('invoices_paid_consistent', sql`(${t.paidOn} IS NULL) = (${t.paidAmount} = 0)`),
 ])
 
+/**
+ * Money that moved, one row each time it did.
+ *
+ * The invoice keeps a running paid figure so it can be read at a glance;
+ * this is what that figure is made of. A mistake is voided with a reason
+ * and stays, because the receipt for it was handed to somebody.
+ */
+export const payments = pgTable('payments', {
+  organizationId: text('organization_id').notNull()
+    .references(() => organizations.id, { onDelete: 'cascade' }),
+  id: text('id').primaryKey(),
+  invoiceId: text('invoice_id').notNull().references(() => invoices.id, { onDelete: 'cascade' }),
+  /** 'refund' is part of a deposit handed back; everything else is 'payment'. */
+  kind: text('kind').$type<'payment' | 'refund'>().notNull().default('payment'),
+  number: text('number').notNull(),
+  amount: money('amount').notNull(),
+  method: paymentMethodEnum('method').notNull(),
+  provider: text('provider').notNull().default(''),
+  reference: text('reference').notNull().default(''),
+  note: text('note').notNull().default(''),
+  paidOn: date('paid_on', { mode: 'string' }).notNull(),
+  recordedBy: text('recorded_by').notNull().default(''),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  voidedAt: timestamp('voided_at', { withTimezone: true }),
+  voidedBy: text('voided_by').notNull().default(''),
+  voidReason: text('void_reason').notNull().default(''),
+}, (t) => [
+  uniqueIndex('payments_number_per_org').on(t.organizationId, t.number),
+  index('payments_invoice_idx').on(t.invoiceId),
+  check('payments_amount_positive', sql`${t.amount} > 0`),
+])
+
 /* ---------------------------- maintenance -------------------------- */
 export const maintenanceRequests = pgTable('maintenance_requests', {
   /* Every policy in the migration reads this column and nothing else. */
@@ -605,6 +691,8 @@ export const maintenanceRequests = pgTable('maintenance_requests', {
   completedOn: date('completed_on', { mode: 'string' }),
   estimatedCost: money('estimated_cost').notNull(),
   actualCost: money('actual_cost'),
+  /** The tenant who reported it through the portal, when one did. */
+  clientId: text('client_id').references(() => clients.id, { onDelete: 'set null' }),
 }, (t) => [
   index('maintenance_property_idx').on(t.propertyId),
   index('maintenance_status_idx').on(t.status),
@@ -679,6 +767,8 @@ export const notificationReads = pgTable('notification_reads', {
     .references(() => organizationMembers.id, { onDelete: 'cascade' }),
   notificationId: text('notification_id').notNull(),
   readAt: timestamp('read_at', { withTimezone: true }).notNull().defaultNow(),
+  /** Cleared from the list, not merely read. */
+  dismissed: boolean('dismissed').notNull().default(false),
 }, (t) => [
   primaryKey({ columns: [t.memberId, t.notificationId] }),
   index('notification_reads_org_idx').on(t.organizationId),
@@ -694,11 +784,6 @@ export const reminderSettings = pgTable('reminder_settings', {
   checkInLeadHours: integer('check_in_lead_hours').notNull(),
   vacancyAlertDays: integer('vacancy_alert_days').notNull(),
   maintenanceLeadDays: integer('maintenance_lead_days').notNull(),
-  channels: jsonb('channels').$type<{ inApp: boolean; email: boolean; sms: boolean; push: boolean }>().notNull(),
-  quietHoursEnabled: boolean('quiet_hours_enabled').notNull(),
-  quietHoursFrom: time('quiet_hours_from').notNull(),
-  quietHoursTo: time('quiet_hours_to').notNull(),
-  digest: text('digest').notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
 

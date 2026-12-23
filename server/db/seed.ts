@@ -85,7 +85,8 @@ export async function seed(db: Db) {
   // the intent obvious and fails loudly if one is ever added and forgotten.
   await db.execute(sql`
     TRUNCATE TABLE
-      ${t.maintenanceEvents}, ${t.maintenanceRequests}, ${t.invoices}, ${t.bookings},
+      ${t.maintenanceEvents}, ${t.maintenanceRequests}, ${t.payments}, ${t.expenses},
+      ${t.documentFiles}, ${t.invoices}, ${t.bookings},
       ${t.communications}, ${t.clientDocuments}, ${t.clientProperties}, ${t.clients},
       ${t.occupancySpells}, ${t.propertyDocuments}, ${t.propertyNotes},
       ${t.propertyAmenities}, ${t.properties}, ${t.memberProperties},
@@ -206,6 +207,12 @@ export async function seed(db: Db) {
     paidOn: i.paidOn, memo: i.memo,
   })))
 
+  counts.payments = await insertAll(db, t.payments, INVOICES.flatMap((i) => i.payments.map((p) => ({
+    id: p.id, organizationId: ORG, invoiceId: i.id, kind: p.kind, number: p.number,
+    amount: p.amount, method: p.method, provider: p.provider, reference: p.reference,
+    note: p.note, paidOn: p.paidOn, recordedBy: p.recordedBy,
+  }))))
+
   counts.maintenanceRequests = await insertAll(db, t.maintenanceRequests, MAINTENANCE.map((m) => ({
     id: m.id, organizationId: ORG, reference: m.reference,
     propertyId: m.propertyId, title: m.title,
@@ -229,11 +236,6 @@ export async function seed(db: Db) {
     checkInLeadHours: r.checkInLeadHours,
     vacancyAlertDays: r.vacancyAlertDays,
     maintenanceLeadDays: r.maintenanceLeadDays,
-    channels: r.channels,
-    quietHoursEnabled: r.quietHours.enabled,
-    quietHoursFrom: r.quietHours.from,
-    quietHoursTo: r.quietHours.to,
-    digest: r.digest,
   })
   counts.reminderSettings = 1
 

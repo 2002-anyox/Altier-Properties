@@ -6,7 +6,7 @@
  * will pick from.
  * ------------------------------------------------------------------ */
 
-import type { ReminderSettings } from './types.js'
+import type { Business, ReminderSettings } from './types.js'
 
 /**
  * Where a workspace is assumed to be until it says otherwise.
@@ -37,9 +37,8 @@ export const DEFAULT_REMINDERS: ReminderSettings = {
   checkInLeadHours: 24,
   vacancyAlertDays: 14,
   maintenanceLeadDays: 3,
-  channels: { inApp: true, email: true, sms: false, push: true },
-  quietHours: { enabled: true, from: '21:00', to: '07:30' },
-  digest: 'daily',
 }
 
-/* -------------------------- notifications ------------------------- */
+export const EMPTY_BUSINESS: Business = {
+  name: '', phone: '', email: '', address: '', tin: '', paymentDetails: '',
+}

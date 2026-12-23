@@ -13,6 +13,7 @@
  * decision lives — apart from the form, so it can be checked.
  * ------------------------------------------------------------------ */
 
+import { LAW } from './rules.js'
 import type { Property, TenancyMode } from './types.js'
 
 export interface AgreementShape {
@@ -78,7 +79,7 @@ export const fieldsFor = (mode: TenancyMode): AgreementShape => SHAPES[mode]
 /** One sentence saying what this kind of agreement is, in the form. */
 export const modeSummary = (mode: TenancyMode): string => ({
   short_stay: 'Nightly, with a fixed departure date. Charged for the whole stay up front.',
-  rental: 'Runs until the tenant gives notice. Several months are taken up front, so nobody can leave after one and strand the unit.',
+  rental: 'Runs until somebody gives notice. Rent is taken in advance for the first months, then billed monthly.',
   long_term: 'A fixed term with an agreed end date, and a decision to make when it comes.',
 }[mode])
 
@@ -89,16 +90,12 @@ export const MODE_LABEL: Record<TenancyMode, string> = {
 }
 
 /**
- * The deposit a unit asks for.
- *
- * A month and a half of a nightly rate is not a deposit anybody charges;
- * for a stay it is a night and a half's cover against damage, and for
- * anything longer it is the two months the business works to.
+ * The deposit a unit asks for: a night and a half against damage on a
+ * stay, and one month's rent on anything longer, which is the most the
+ * Landlord and Tenant Act allows. It used to be two.
  */
 export const depositFor = (property: Pick<Property, 'mode' | 'price'>) =>
-  property.mode === 'short_stay'
-    ? Math.round(property.price * 1.5)
-    : property.price * 2
+  (property.mode === 'short_stay' ? Math.round(property.price * 1.5) : property.price * LAW.depositMonths)
 
 /** The times of day that agreement kind implies, unless changed. */
 export const timesFor = (mode: TenancyMode) =>

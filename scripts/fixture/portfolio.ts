@@ -119,6 +119,7 @@ function makeDocs(prefix: string, count: number): PropertyDocument[] {
       sizeKb: intBetween(120, 4800),
       uploadedAt: dayOffset(-intBetween(20, 900)),
       uploadedBy: pick(TEAM).name,
+      hasFile: false,
     })
   }
   return out
@@ -273,6 +274,8 @@ export const PROPERTIES: Property[] = SEEDS.map((s, i) => {
       'Street-level unit: footfall supports a premium at renewal.',
     ]),
     photoSeed: i * 37 + 11,
+    landlordId: null,
+    managementFeePct: 0,
     documents: makeDocs(id, intBetween(3, 6)),
     occupancyHistory: history,
     maintenanceNotes: [...MAINT_NOTES].sort(() => rnd() - 0.5).slice(0, intBetween(2, 4)),
@@ -358,10 +361,12 @@ export const CLIENTS: Client[] = (() => {
  * "upcoming" means. Applied to the whole list at the end rather than
  * written into each shape, so there is one rule instead of five.
  */
-const withArrivals = (bookings: Array<Omit<Booking, 'arrivedOn' | 'departedOn'>>): Booking[] => bookings.map((b) => ({
+const withArrivals = (bookings: Array<Omit<Booking, 'arrivedOn' | 'departedOn' | 'noticeGivenOn' | 'leavingOn'>>): Booking[] => bookings.map((b) => ({
   ...b,
   arrivedOn: b.status === 'in_progress' || b.status === 'completed' ? b.start : null,
   departedOn: b.status === 'completed' ? (b.end ?? b.start) : null,
+  noticeGivenOn: null,
+  leavingOn: null,
 }))
 
 const SOURCES: BookingSource[] = ['direct', 'airbnb', 'booking_com', 'agency', 'corporate']
@@ -369,7 +374,7 @@ const SOURCES: BookingSource[] = ['direct', 'airbnb', 'booking_com', 'agency', '
 export const BOOKINGS: Booking[] = (() => {
   /* Built without arrivals, which withArrivals fills in from the status
      once every shape has been pushed. */
-  const out: Array<Omit<Booking, 'arrivedOn' | 'departedOn'>> = []
+  const out: Array<Omit<Booking, 'arrivedOn' | 'departedOn' | 'noticeGivenOn' | 'leavingOn'>> = []
   let n = 0
   const activeClients = CLIENTS.filter((c) => c.status !== 'past')
   const addMonths = (from: string, months: number) => {
@@ -523,12 +528,12 @@ export const INVOICES: Invoice[] = (() => {
 
   /* Unless a charge says otherwise it pays for the month it falls due in. */
   const push = (
-    v: Omit<Invoice, 'id' | 'number' | 'earnsFrom' | 'earnsTo'> & { earnsFrom?: string; earnsTo?: string },
+    v: Omit<Invoice, 'id' | 'number' | 'earnsFrom' | 'earnsTo' | 'payments'> & { earnsFrom?: string; earnsTo?: string },
   ) => {
     n++
     const earnsFrom = v.earnsFrom ?? `${v.dueOn.slice(0, 7)}-01`
     const earnsTo = v.earnsTo ?? addMonths(earnsFrom, 1)
-    out.push({ ...v, earnsFrom, earnsTo, id: `i-${n}`, number: `ALT-INV-${n}` })
+    out.push({ ...v, earnsFrom, earnsTo, id: `i-${n}`, number: `ALT-INV-${n}`, payments: [] })
   }
 
   const addMonths = (from: string, months: number) => {
@@ -696,6 +701,18 @@ export const INVOICES: Invoice[] = (() => {
     }
   })
 
+  /* What was paid, as the one payment that settled it. */
+  let receipt = 0
+  out.forEach((inv) => {
+    if (inv.paidAmount <= 0 || !inv.paidOn) return
+    receipt += 1
+    inv.payments = [{
+      id: `pay-${inv.id}`, kind: 'payment', number: `RCT-${String(receipt).padStart(5, '0')}`,
+      amount: inv.paidAmount, method: inv.method ?? 'bank_transfer', provider: '', reference: '',
+      note: '', paidOn: inv.paidOn, recordedBy: 'Nakato Ssemakula', voided: null,
+    }]
+  })
+
   /* Anything falling due inside the next week is "pending", not merely
      "upcoming" — that is the bucket a manager actually works from. */
   out.forEach((inv) => {
@@ -769,6 +786,7 @@ export const MAINTENANCE: MaintenanceRequest[] = (() => {
       completedOn: completed ? dayOffset(dueOffset - 1) : null,
       estimatedCost: estimated,
       actualCost: completed ? Math.round(estimated * between(0.82, 1.24)) : null,
+      clientId: null,
       timeline,
     })
   }

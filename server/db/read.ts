@@ -7,8 +7,8 @@
  * less than the round trips per-page queries would need.
  * ------------------------------------------------------------------ */
 
-import { and, asc, eq, ne } from 'drizzle-orm'
-import { DEFAULT_REMINDERS, DEFAULT_TIMEZONE } from '../../src/lib/defaults.js'
+import { and, asc, desc, eq, inArray, isNotNull, ne } from 'drizzle-orm'
+import { DEFAULT_REMINDERS, DEFAULT_TIMEZONE, EMPTY_BUSINESS } from '../../src/lib/defaults.js'
 import { dayIn } from '../../src/lib/dates.js'
 import { chargeSign, invoiceStatusOn, propertyStatusOn } from '../../src/lib/derive.js'
 import { paidThroughOf } from '../../src/lib/create.js'
@@ -16,7 +16,7 @@ import { permissionMatrix } from '../workspace.js'
 import type { Db } from './client.js'
 import * as t from './schema.js'
 import type {
-  Booking, Client, Invoice, MaintenanceRequest, Portfolio, Property,
+  Booking, Client, Expense, Invoice, MaintenanceRequest, Portfolio, Property,
   PropertyDocument, ReminderSettings, TeamMember,
 } from '../../src/lib/types.js'
 
@@ -51,12 +51,15 @@ export async function readPortfolio(
   organizationId: string,
   /** The workspace's calendar day, which decides what is overdue. */
   today: string = dayIn(DEFAULT_TIMEZONE),
+  /** Whose read and unread notifications to include. */
+  memberId: string | null = null,
 ): Promise<Portfolio> {
   const [
     teamRows, propertyRows, amenityRows, noteRows, propertyDocRows, spellRows,
     clientRows, clientPropertyRows, clientDocRows, commRows,
     bookingRows, invoiceRows, requestRows, eventRows, settingsRows,
-    assignmentRows,
+    assignmentRows, paymentRows, expenseRows, propertyFileRows, clientFileRows, businessRows, readRows,
+    permissions,
   ] = await Promise.all([
     /* Staff only. A tenant's portal login is a membership too, and it does
        not belong on the team list. */
@@ -79,16 +82,16 @@ export async function readPortfolio(
     db.select().from(t.properties)
       .where(eq(t.properties.organizationId, organizationId))
       .orderBy(asc(t.properties.id)),
-    db.select().from(t.propertyAmenities).orderBy(asc(t.propertyAmenities.amenity)),
-    db.select().from(t.propertyNotes).orderBy(asc(t.propertyNotes.position)),
-    db.select().from(t.propertyDocuments).orderBy(asc(t.propertyDocuments.id)),
-    db.select().from(t.occupancySpells).orderBy(asc(t.occupancySpells.id)),
+    db.select().from(t.propertyAmenities).where(eq(t.propertyAmenities.organizationId, organizationId)).orderBy(asc(t.propertyAmenities.amenity)),
+    db.select().from(t.propertyNotes).where(eq(t.propertyNotes.organizationId, organizationId)).orderBy(asc(t.propertyNotes.position)),
+    db.select().from(t.propertyDocuments).where(eq(t.propertyDocuments.organizationId, organizationId)).orderBy(asc(t.propertyDocuments.id)),
+    db.select().from(t.occupancySpells).where(eq(t.occupancySpells.organizationId, organizationId)).orderBy(asc(t.occupancySpells.id)),
     db.select().from(t.clients)
       .where(eq(t.clients.organizationId, organizationId))
       .orderBy(asc(t.clients.id)),
-    db.select().from(t.clientProperties),
-    db.select().from(t.clientDocuments).orderBy(asc(t.clientDocuments.id)),
-    db.select().from(t.communications).orderBy(asc(t.communications.at)),
+    db.select().from(t.clientProperties).where(eq(t.clientProperties.organizationId, organizationId)),
+    db.select().from(t.clientDocuments).where(eq(t.clientDocuments.organizationId, organizationId)).orderBy(asc(t.clientDocuments.id)),
+    db.select().from(t.communications).where(eq(t.communications.organizationId, organizationId)).orderBy(asc(t.communications.at)),
     db.select().from(t.bookings)
       .where(eq(t.bookings.organizationId, organizationId))
       .orderBy(asc(t.bookings.id)),
@@ -96,10 +99,29 @@ export async function readPortfolio(
     db.select().from(t.maintenanceRequests)
       .where(eq(t.maintenanceRequests.organizationId, organizationId))
       .orderBy(asc(t.maintenanceRequests.id)),
-    db.select().from(t.maintenanceEvents).orderBy(asc(t.maintenanceEvents.position)),
+    db.select().from(t.maintenanceEvents).where(eq(t.maintenanceEvents.organizationId, organizationId)).orderBy(asc(t.maintenanceEvents.position)),
     db.select().from(t.reminderSettings)
       .where(eq(t.reminderSettings.organizationId, organizationId)).limit(1),
-    db.select().from(t.memberProperties),
+    db.select().from(t.memberProperties).where(inArray(t.memberProperties.memberId,
+      db.select({ id: t.organizationMembers.id }).from(t.organizationMembers)
+        .where(eq(t.organizationMembers.organizationId, organizationId)))),
+    db.select().from(t.payments).where(eq(t.payments.organizationId, organizationId))
+      .orderBy(asc(t.payments.paidOn), asc(t.payments.createdAt), asc(t.payments.id)),
+    db.select().from(t.expenses).where(eq(t.expenses.organizationId, organizationId))
+      .orderBy(desc(t.expenses.spentOn), asc(t.expenses.id)),
+    /* Which documents have a file, and never the files. */
+    db.select({ id: t.documentFiles.propertyDocumentId }).from(t.documentFiles)
+      .where(and(eq(t.documentFiles.organizationId, organizationId), isNotNull(t.documentFiles.propertyDocumentId))),
+    db.select({ id: t.documentFiles.clientDocumentId }).from(t.documentFiles)
+      .where(and(eq(t.documentFiles.organizationId, organizationId), isNotNull(t.documentFiles.clientDocumentId))),
+    db.select().from(t.organizations).where(eq(t.organizations.id, organizationId)).limit(1),
+    memberId
+      ? db.select({ id: t.notificationReads.notificationId, dismissed: t.notificationReads.dismissed })
+        .from(t.notificationReads).where(eq(t.notificationReads.memberId, memberId))
+      : Promise.resolve([]),
+    /* What each role reaches here. Every screen that gates on it already
+       has the portfolio in hand. */
+    permissionMatrix(db, organizationId),
   ])
 
   const amenities = groupBy(amenityRows, 'propertyId')
@@ -112,16 +134,20 @@ export async function readPortfolio(
   const events = groupBy(eventRows, 'requestId')
   const assignments = groupBy(assignmentRows, 'memberId')
 
+  const invoicesOn = groupBy(invoiceRows, 'bookingId')
+  const paymentsOn = groupBy(paymentRows, 'invoiceId')
+  const filed = new Set([...propertyFileRows, ...clientFileRows].map((f) => f.id))
+
   const asDocument = (d: typeof propertyDocRows[number] | typeof clientDocRows[number]): PropertyDocument => ({
     id: d.id, name: d.name, category: d.category,
-    sizeKb: d.sizeKb, uploadedAt: d.uploadedAt, uploadedBy: d.uploadedBy,
+    sizeKb: d.sizeKb, uploadedAt: d.uploadedAt, uploadedBy: d.uploadedBy, hasFile: filed.has(d.id),
   })
 
   const agreementsOn = groupBy(bookingRows, 'propertyId')
   const standing = new Map(propertyRows.map((p) => [p.id, propertyStatusOn(
     p.status, p.availableFrom,
     (agreementsOn.get(p.id) ?? []).map((b) => ({
-      status: b.status, arrivedOn: b.arrivedOn, departedOn: b.departedOn, end: b.endsOn,
+      status: b.status, arrivedOn: b.arrivedOn, departedOn: b.departedOn, end: b.endsOn, leavingOn: b.leavingOn,
     })),
     today,
   )]))
@@ -139,6 +165,7 @@ export async function readPortfolio(
     price: p.price, currency: 'UGX', managerId: p.managerId, rating: p.rating,
     availableFrom: standing.get(p.id)!.availableFrom, acquiredOn: p.acquiredOn,
     yieldPct: p.yieldPct, notes: p.notes, photoSeed: p.photoSeed,
+    landlordId: p.landlordId, managementFeePct: p.managementFeePct,
     documents: (propertyDocs.get(p.id) ?? []).map(asDocument),
     occupancyHistory: (spells.get(p.id) ?? []).map((h) => ({
       id: h.id, clientName: h.clientName, from: h.startsOn, to: h.endsOn,
@@ -183,12 +210,11 @@ export async function readPortfolio(
     mode: b.mode, status: b.status, start: b.startsOn, end: b.endsOn,
     rate: b.rate, deposit: b.deposit, advanceMonths: b.advanceMonths,
     /* Derived from the charges: the end of the unbroken run of
-         periods paid in full. The column was set to null when an
-         agreement was made and never written again, so every "rent
-         lapsed" alert that reads it stayed silent. */
-      paidThrough: paidThroughOf(invoiceRows as unknown as Invoice[], b.id), noticeDays: b.noticeDays, guests: b.guests,
+       periods paid in full. */
+    paidThrough: paidThroughOf((invoicesOn.get(b.id) ?? []) as unknown as Invoice[], b.id), noticeDays: b.noticeDays, guests: b.guests,
     source: b.source, checkIn: hhmm(b.checkIn), checkOut: hhmm(b.checkOut),
     arrivedOn: b.arrivedOn, departedOn: b.departedOn,
+    noticeGivenOn: b.noticeGivenOn, leavingOn: b.leavingOn,
     notes: b.notes, createdAt: b.createdAt,
   }))
 
@@ -203,16 +229,22 @@ export async function readPortfolio(
          ever wrote 'overdue' as days went by. */
       status: invoiceStatusOn(i, today), method: i.method,
       paidOn: i.paidOn, memo: i.memo,
+      payments: (paymentsOn.get(i.id) ?? []).map((p) => ({
+        id: p.id, kind: p.kind, number: p.number, amount: p.amount, method: p.method,
+        provider: p.provider, reference: p.reference, note: p.note, paidOn: p.paidOn,
+        recordedBy: p.recordedBy,
+        voided: p.voidedAt ? { by: p.voidedBy, reason: p.voidReason } : null,
+      })),
     }))
-    // The ledger reads newest-due first, as the generator produced it.
-    .sort((a, b) => (a.dueOn < b.dueOn ? 1 : -1))
+    // Newest due first, and in one order every time.
+    .sort((a, b) => (a.dueOn !== b.dueOn ? (a.dueOn < b.dueOn ? 1 : -1) : a.number < b.number ? 1 : -1))
 
   const maintenance: MaintenanceRequest[] = requestRows.map((m) => ({
     id: m.id, reference: m.reference, propertyId: m.propertyId, title: m.title,
     description: m.description, category: m.category, priority: m.priority,
     status: m.status, vendor: m.vendor, trade: m.trade, assigneeId: m.assigneeId,
     reportedBy: m.reportedBy, reportedOn: m.reportedOn, dueOn: m.dueOn,
-    completedOn: m.completedOn, estimatedCost: m.estimatedCost, actualCost: m.actualCost,
+    completedOn: m.completedOn, estimatedCost: m.estimatedCost, actualCost: m.actualCost, clientId: m.clientId,
     timeline: (events.get(m.id) ?? []).map((e) => ({ at: e.at, label: e.label, by: e.by })),
   }))
 
@@ -227,17 +259,24 @@ export async function readPortfolio(
      The defaults stand in, because every screen that reads this expects
      an object and refusing the whole portfolio over an absent settings
      row would lock a tenant out of their own records. */
-  /* What each role reaches here. Config rather than records, and it rides
-     along with the portfolio for the same reason the reminder settings
-     do: every screen that gates on it already has this in hand. */
-  const permissions = await permissionMatrix(db, organizationId)
+  const org = businessRows[0]
+  const shared = {
+    properties, clients, bookings, invoices, maintenance, team, permissions,
+    expenses: expenseRows.map((e): Expense => ({
+      id: e.id, propertyId: e.propertyId, category: e.category as Expense['category'],
+      description: e.description, vendor: e.vendor, reference: e.reference,
+      amount: e.amount, spentOn: e.spentOn, recordedBy: e.recordedBy,
+    })),
+    business: org ? {
+      name: org.name, phone: org.phone, email: org.email,
+      address: org.address, tin: org.tin, paymentDetails: org.paymentDetails,
+    } : EMPTY_BUSINESS,
+    reads: readRows,
+  }
 
   const s = settingsRows[0]
   if (!s) {
-    return {
-      properties, clients, bookings, invoices, maintenance, team,
-      reminders: DEFAULT_REMINDERS, permissions,
-    }
+    return { ...shared, reminders: DEFAULT_REMINDERS }
   }
 
   const reminders: ReminderSettings = {
@@ -246,10 +285,7 @@ export async function readPortfolio(
     checkInLeadHours: s.checkInLeadHours,
     vacancyAlertDays: s.vacancyAlertDays,
     maintenanceLeadDays: s.maintenanceLeadDays,
-    channels: s.channels,
-    quietHours: { enabled: s.quietHoursEnabled, from: hhmm(s.quietHoursFrom), to: hhmm(s.quietHoursTo) },
-    digest: s.digest as ReminderSettings['digest'],
   }
 
-  return { properties, clients, bookings, invoices, maintenance, team, reminders, permissions }
+  return { ...shared, reminders }
 }
