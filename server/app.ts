@@ -146,11 +146,24 @@ export function createApp(db: Db, driver: string) {
             : 'This workspace has no active subscription, so it is read-only.')
       }
     }
-    return scoped(
-      db,
-      { profileId: viewer.profile.id, organizationId: membership.organizationId },
-      (tx) => fn(tx, w, req, res),
-    )
+    /* The answer waits for the commit. A handler answers from inside its
+       transaction, and sent straight away that says "saved" before it is:
+       the next request can miss the change, a commit that fails has
+       already been called a success, and a serverless host may stop this
+       process the moment the answer has gone. */
+    const send = res.send
+    let answer: [unknown] | undefined
+    res.send = (body?: unknown) => { answer = [body]; return res }
+    try {
+      await scoped(
+        db,
+        { profileId: viewer.profile.id, organizationId: membership.organizationId },
+        (tx) => fn(tx, w, req, res),
+      )
+    } finally {
+      res.send = send
+    }
+    if (answer) res.send(answer[0])
   })
 
   /**

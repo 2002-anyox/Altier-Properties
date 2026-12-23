@@ -1418,6 +1418,34 @@ try {
   ok(rentNow.length >= 4, `and arrives with the months since raised (${rentNow.length} rent charges)`)
   ok(periods.size === rentNow.length, 'each period once, however many times it was read at once')
 
+  /* ---------------------- saved means saved --------------------------- *
+   * Answers used to leave before the transaction had committed. A quick
+   * next request could miss the change, and a commit that failed had
+   * already been reported as a success. This makes one fail at exactly
+   * that moment and insists the caller is told.
+   * ------------------------------------------------------------------- */
+  if (process.env.DATABASE_URL) {
+    const { default: pg } = await import('pg')
+    const direct = new pg.Client({ connectionString: process.env.DATABASE_URL })
+    await direct.connect()
+    try {
+      await direct.query(`
+        create or replace function smoke_refuse() returns trigger language plpgsql as
+          $$ begin raise exception 'refused at commit'; end $$;
+        create constraint trigger smoke_refuse after insert on clients
+          deferrable initially deferred for each row
+          when (new.name = 'Refused At Commit') execute function smoke_refuse()`)
+      const lost = { ...client, id: `c-lost-${stamp}`, name: 'Refused At Commit', email: `lost-${stamp}@example.com` }
+      const answer = await get('/clients', json(lost))
+      ok(answer.status === 500, `a change that fails as it is saved is not reported as saved (got ${answer.status})`)
+      const after = await get('/portfolio').then((r) => r.json())
+      ok(!after.clients.some((c) => c.id === lost.id), 'and is not there afterwards')
+    } finally {
+      await direct.query('drop trigger if exists smoke_refuse on clients; drop function if exists smoke_refuse()')
+      await direct.end()
+    }
+  }
+
   /* ------------------- a manager can do a manager's job --------------- *
    * The role is granted edit:properties and edit:clients by default, and
    * could do neither: the policies demanded a row be visible before it
@@ -1430,7 +1458,8 @@ try {
     id: `tm-mgr-${stamp}`, name: 'Smoke Manager Two', role: 'manager', title: 'Property Manager',
     email: `smoke-mgr-${stamp}@example.com`, phone: '', since: today, propertyIds: [],
   }
-  await get('/team', json({ ...manager, password: 'manager-smoke-password' }))
+  const mgrAdded = await get('/team', json({ ...manager, password: 'manager-smoke-password' }))
+  ok(mgrAdded.status === 200, `an owner adds a manager (got ${mgrAdded.status}${mgrAdded.status === 200 ? '' : ` ${await mgrAdded.clone().text()}`})`)
   cookie = ''
   const mgrSignedIn = await get('/auth/login', jsonInit({
     email: manager.email, password: 'manager-smoke-password',
