@@ -53,7 +53,8 @@ async function as(profileId, organizationId) {
        functions, so probing those alone would pass even if the workspace
        check were replaced by one that believed whatever it was told. */
     for (const t of ['properties', 'clients', 'bookings', 'invoices', 'maintenance_requests',
-                     'subscriptions', 'invitations', 'reminder_settings', 'organizations']) {
+                     'subscriptions', 'invitations', 'reminder_settings', 'organizations',
+                     'payments', 'expenses', 'document_files']) {
       const { rows } = await client.query(`SELECT count(*)::int AS n FROM ${t}`)
       counts[t] = rows[0].n
     }
@@ -150,6 +151,14 @@ async function fixture() {
   }
 }
 await fixture()
+await client.query(`
+  INSERT INTO expenses (id, organization_id, property_id, category, description, amount, spent_on, recorded_by)
+  SELECT 'x-iso-' || organization_id, organization_id, min(id), 'other', 'check', 1, CURRENT_DATE, 'x'
+  FROM properties GROUP BY organization_id ON CONFLICT DO NOTHING`)
+await client.query(`
+  INSERT INTO document_files (id, organization_id, property_document_id, mime, content)
+  SELECT 'f-iso', organization_id, id, 'application/pdf', '\\x25504446'
+  FROM property_documents ORDER BY id LIMIT 1 ON CONFLICT DO NOTHING`)
 
 const total = await one('SELECT count(*)::int AS n FROM properties')
 const home = await one(`SELECT om.profile_id AS p, om.organization_id AS o
@@ -228,6 +237,16 @@ if (tenant) {
   check('and only their own charges', theirs.invoices === ownInvoices,
     `${theirs.invoices} visible, ${ownInvoices} are theirs`)
 
+  const ownPayments = await own(
+    `SELECT count(*)::int AS n FROM payments p JOIN invoices i ON i.id = p.invoice_id
+     WHERE i.client_id = '${tenant.c}'`)
+  check('and only the receipts for them', theirs.payments === ownPayments && theirs.payments < mine.payments,
+    `${theirs.payments} visible, ${ownPayments} are theirs`)
+  check('and none of what the landlord spends', theirs.expenses === 0 && mine.expenses > 0,
+    `${theirs.expenses} of ${mine.expenses}`)
+  check('and none of the landlord\'s own papers', theirs.document_files === 0 && mine.document_files > 0,
+    `${theirs.document_files} of ${mine.document_files}`)
+
   /* Nothing about how the business is run: the landlord's plan, the
      workspace's settings, whom else they employ. */
   check('and nothing of the landlord\'s billing',
@@ -288,6 +307,22 @@ if (staff) {
        'om-rival-owner', 1, CURRENT_DATE, 1, '', 1)`,
     [], home.p, home.o,
   )
+  /* The ledger, written to directly by the person who owes the money. */
+  if (tenant) {
+    const bill = await one(`SELECT id FROM invoices WHERE client_id = '${tenant.c}' LIMIT 1`)
+    await refusedWrite(
+      'a tenant cannot record their own rent as paid',
+      `INSERT INTO payments (id, organization_id, invoice_id, kind, number, amount, method, paid_on, recorded_by)
+       VALUES ('pay-forged', $1, $2, 'payment', 'RCT-99999', 1, 'cash', CURRENT_DATE, 'x')`,
+      [tenant.o, bill.id], tenant.p, tenant.o,
+    )
+    await refusedWrite(
+      'nor raise an agreement for themselves',
+      `INSERT INTO bookings SELECT (jsonb_populate_record(b, '{"id":"b-forged","reference":"FORGED"}')).*
+       FROM bookings b WHERE client_id = $1 LIMIT 1`,
+      [tenant.c], tenant.p, tenant.o,
+    )
+  }
   await refusedWrite(
     'nor make itself a member of one',
     `INSERT INTO organization_members (id, organization_id, profile_id, role, title, status, since)

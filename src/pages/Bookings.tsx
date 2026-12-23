@@ -1,23 +1,28 @@
 import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
-  CalendarPlus, ClipboardList, DoorOpen, LogIn, LogOut, Pencil, Search, Trash2, Users,
+  Ban, CalendarPlus, LogIn, LogOut, Pencil, Printer, Search, Trash2,
 } from 'lucide-react'
 import { PageHeader } from '../components/layout/PageHeader.js'
 import {
   Avatar, Button, Card, Checkbox, Chip, Drawer, EmptyState, Field, Input, Modal, SearchInput,
-  SegmentedControl, Select, cx,
+  SegmentedControl, Select, cx, pressable, usePages,
 } from '../components/ui'
-import { useStore } from '../lib/store.js'
+import {
+  CancelBookingModal, ChargeModal, DeductModal, NoticeModal, PaymentModal,
+} from '../components/forms/MoneyForms.js'
+import { useSave } from '../components/forms/useSave.js'
+import { api } from '../lib/api.js'
+import { useLookups, useStore } from '../lib/store.js'
 import { BookingFormModal } from '../components/forms/BookingFormModal.js'
 import { ConfirmDelete } from '../components/forms/ConfirmDelete.js'
-import { endBooking, settlementCharges } from '../lib/create.js'
+import { printAgreement } from '../lib/print.js'
 import { can } from '../lib/rbac.js'
 import { TODAY, daysBetween, iso } from '../lib/dates.js'
 import { mediumDate, money, relativeDay, shortDate } from '../lib/format.js'
 import { itemVariants, listVariants } from '../lib/motion.js'
-import { isOpenEnded } from '../lib/derive.js'
+import { depositPosition, isOpenEnded } from '../lib/derive.js'
 import { settleStay, type Settlement } from '../lib/stay.js'
 import type { Booking, BookingSource, BookingStatus, TenancyMode } from '../lib/types.js'
 import { BOOKING_STATUS_LABEL } from '../lib/labels.js'
@@ -50,7 +55,9 @@ const STATUS_CHIP: Record<BookingStatus, string> = {
 }
 
 export default function Bookings() {
-  const { state, dispatch, toast } = useStore()
+  const { state, save } = useStore()
+  const { propertyById, clientById, bookingById } = useLookups()
+  const [params, setParams] = useSearchParams()
   /* Two of these are not statuses. "To check in" and "In residence" are
      what somebody at a front desk actually wants the list narrowed to,
      and neither is a column in the table — arriving is the absence of an
@@ -59,10 +66,28 @@ export default function Bookings() {
   const [mode, setMode] = useState<'all' | TenancyMode>('all')
   const [source, setSource] = useState<'all' | BookingSource>('all')
   const [query, setQuery] = useState('')
-  const [selected, setSelected] = useState<Booking | null>(null)
+  /* By id, so the panel always shows the agreement as it stands. */
+  const [openId, setOpenId] = useState<string | null>(null)
+  const selected = (openId && bookingById(openId)) || null
+  const setSelected = (b: Booking | null) => setOpenId(b?.id ?? null)
+  /* Deep link: /bookings?booking=b-12 opens the agreement. */
+  useEffect(() => {
+    const id = params.get('booking')
+    if (!id) return
+    setOpenId(id)
+    const next = new URLSearchParams(params)
+    next.delete('booking')
+    setParams(next, { replace: true })
+  }, [params, setParams])
+  const mayEdit = can(state.role, 'edit:bookings')
+  const mayMoney = can(state.role, 'edit:payments')
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<Booking | null>(null)
-  const [ending, setEnding] = useState<Booking | null>(null)
+  const [cancelling, setCancelling] = useState<Booking | null>(null)
+  const [noticing, setNoticing] = useState<Booking | null>(null)
+  const [refunding, setRefunding] = useState<Booking | null>(null)
+  const [deducting, setDeducting] = useState<Booking | null>(null)
+  const [charging, setCharging] = useState<Booking | null>(null)
   const [arriving, setArriving] = useState<Booking | null>(null)
   const [leaving, setLeaving] = useState<Booking | null>(null)
   const [removing, setRemoving] = useState<Booking | null>(null)
@@ -79,8 +104,6 @@ export default function Bookings() {
       ].filter(Boolean) as string[]
     : []
 
-  const property = (b: Booking | null) => state.properties.find((p) => p.id === b?.propertyId)
-
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase()
     return state.bookings
@@ -91,12 +114,13 @@ export default function Bookings() {
         if (mode !== 'all' && b.mode !== mode) return false
         if (source !== 'all' && b.source !== source) return false
         if (!q) return true
-        const p = state.properties.find((x) => x.id === b.propertyId)
-        const c = state.clients.find((x) => x.id === b.clientId)
+        const p = propertyById(b.propertyId)
+        const c = clientById(b.clientId)
         return `${b.reference} ${p?.name ?? ''} ${c?.name ?? ''}`.toLowerCase().includes(q)
       })
       .sort((a, b) => (a.start < b.start ? 1 : -1))
-  }, [state.bookings, state.properties, state.clients, status, mode, source, query])
+  }, [state.bookings, propertyById, clientById, status, mode, source, query])
+  const page = usePages(rows)
 
   const counts = useMemo(() => {
     const by = (s: BookingStatus) => state.bookings.filter((b) => b.status === s).length
@@ -112,9 +136,10 @@ export default function Bookings() {
     }
   }, [state.bookings])
 
-  const selectedProperty = selected ? state.properties.find((p) => p.id === selected.propertyId) : undefined
-  const selectedClient = selected ? state.clients.find((c) => c.id === selected.clientId) : undefined
+  const selectedProperty = selected ? propertyById(selected.propertyId) : undefined
+  const selectedClient = selected ? clientById(selected.clientId) : undefined
   const selectedInvoices = selected ? state.invoices.filter((i) => i.bookingId === selected.id) : []
+  const deposit = depositPosition(selectedInvoices)
 
   /* The money against the days, as things stand. Nobody who has not
      arrived has a position yet — an agreement signed for next month is
@@ -129,11 +154,11 @@ export default function Bookings() {
       <PageHeader
         eyebrow="Portfolio"
         title="Bookings & leases"
-        description="Long tenancies and short stays share one pipeline. A twelve-month lease and a three-night stay are the same kind of record, seen at different densities."
+        description="Every lease, rental and short stay: who is coming, who is here, and who is leaving."
         actions={
           can(state.role, 'edit:bookings') && (
             <Button variant="primary" icon={<CalendarPlus size={15} />} onClick={() => setCreating(true)}>
-              <span className="hidden sm:inline">New agreement</span>
+              New agreement
             </Button>
           )
         }
@@ -141,24 +166,24 @@ export default function Bookings() {
 
       <motion.div variants={listVariants} initial="initial" animate="animate" className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <motion.div variants={itemVariants} className="card card-pad">
-          <p className="text-[12.5px] font-medium text-ink-secondary">Live now</p>
-          <p className="tnum mt-2 text-[26px] font-semibold leading-none text-ink">{counts.in_progress}</p>
-          <p className="mt-2 text-[12px] text-ink-muted">agreements in occupation</p>
+          <p className="text-[12.5px] font-medium text-ink-secondary">In residence</p>
+          <p className="tnum mt-2 text-[26px] font-semibold leading-none text-ink">{counts.in_residence}</p>
+          <p className="mt-2 text-[12px] text-ink-muted">checked in and not yet left</p>
         </motion.div>
         <motion.div variants={itemVariants} className="card card-pad">
-          <p className="text-[12.5px] font-medium text-ink-secondary">Confirmed ahead</p>
-          <p className="tnum mt-2 text-[26px] font-semibold leading-none text-ink">{counts.upcoming}</p>
-          <p className="mt-2 text-[12px] text-ink-muted">arriving in the coming weeks</p>
+          <p className="text-[12.5px] font-medium text-ink-secondary">To check in</p>
+          <p className="tnum mt-2 text-[26px] font-semibold leading-none text-ink">{counts.to_arrive}</p>
+          <p className="mt-2 text-[12px] text-ink-muted">agreed and not yet arrived</p>
         </motion.div>
         <motion.div variants={itemVariants} className="card card-pad">
-          <p className="text-[12.5px] font-medium text-ink-secondary">Awaiting confirmation</p>
-          <p className="tnum mt-2 text-[26px] font-semibold leading-none text-ink">{counts.pending}</p>
-          <p className="mt-2 text-[12px] text-ink-muted">payment or documents outstanding</p>
+          <p className="text-[12.5px] font-medium text-ink-secondary">Notice given</p>
+          <p className="tnum mt-2 text-[26px] font-semibold leading-none text-ink">{state.bookings.filter((b) => b.leavingOn && !b.departedOn && b.status !== 'cancelled').length}</p>
+          <p className="mt-2 text-[12px] text-ink-muted">leaving on an agreed day</p>
         </motion.div>
         <motion.div variants={itemVariants} className="card card-pad">
           <p className="text-[12.5px] font-medium text-ink-secondary">Short-stay share</p>
           <p className="tnum mt-2 text-[26px] font-semibold leading-none text-ink">
-            {Math.round((state.bookings.filter((b) => b.mode === 'short_stay').length / Math.max(1, state.bookings.length)) * 100)}%
+            {state.bookings.length ? `${Math.round((state.bookings.filter((b) => b.mode === 'short_stay').length / state.bookings.length) * 100)}%` : '—'}
           </p>
           <p className="mt-2 text-[12px] text-ink-muted">of all agreements</p>
         </motion.div>
@@ -236,13 +261,13 @@ export default function Bookings() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[rgb(var(--c-border))]">
-                {rows.slice(0, 60).map((b) => {
-                  const p = state.properties.find((x) => x.id === b.propertyId)
-                  const c = state.clients.find((x) => x.id === b.clientId)
+                {page.rows.map((b) => {
+                  const p = propertyById(b.propertyId)
+                  const c = clientById(b.clientId)
                   const nights = Math.max(1, daysBetween(b.start, b.end ?? b.start))
                   const value = b.mode === 'short_stay' ? nights * b.rate : b.rate
                   return (
-                    <tr key={b.id} className="cursor-pointer transition-colors hover:bg-surface-inset/60" onClick={() => setSelected(b)}>
+                    <tr key={b.id} {...pressable(() => setSelected(b), `Open ${b.reference}`)} className="cursor-pointer transition-colors hover:bg-surface-inset/60">
                       <td className="px-5 py-3 sm:px-6">
                         <span className="block font-medium text-ink">{b.reference}</span>
                         {/* The source used to have a column of its own on a
@@ -265,14 +290,15 @@ export default function Bookings() {
                         <span className="block truncate" title={p?.name}>{p?.name}</span>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-ink-secondary">
-                        {shortDate(b.start)} – {b.end ? shortDate(b.end) : <span className="text-gold-text">open-ended</span>}
+                        {shortDate(b.start)} – {b.leavingOn && !b.departedOn ? <span className="text-gold-text">leaving {shortDate(b.leavingOn)}</span>
+                          : b.end ? shortDate(b.end) : <span className="text-gold-text">open-ended</span>}
                       </td>
                       <td className="px-4 py-3"><Chip className={STATUS_CHIP[b.status]}>{BOOKING_STATUS_LABEL[b.status]}</Chip></td>
                       <td className="tnum whitespace-nowrap px-4 py-3 text-right font-semibold text-ink">{money(value)}</td>
                       {/* Checking somebody in is the commonest thing anybody
                           does on this page, and it used to be two clicks
                           deep in a panel. It belongs on the row. */}
-                      <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                      <td className="px-4 py-3">
                         {!can(state.role, 'edit:bookings') ? (
                           <span className="text-[12px] text-ink-muted">
                             {b.departedOn ? `Left ${shortDate(b.departedOn)}` : b.arrivedOn ? 'In residence' : '—'}
@@ -297,11 +323,7 @@ export default function Bookings() {
               </tbody>
             </table>
           </div>
-          {rows.length > 60 && (
-            <p className="border-t border-line px-5 py-3 text-[12px] text-ink-muted sm:px-6">
-              Showing the first 60 of {rows.length} matching agreements — narrow the filters to see the rest.
-            </p>
-          )}
+          {page.more}
         </Card>
       )}
 
@@ -315,13 +337,9 @@ export default function Bookings() {
             <Button variant="secondary" onClick={() => setSelected(null)}>Close</Button>
             {can(state.role, 'edit:bookings') && selected && (
               <>
-                <Button variant="secondary" icon={<Trash2 size={14} />} onClick={() => setRemoving(selected)}>Delete</Button>
-                {selected.status !== 'completed' && selected.status !== 'cancelled' && (
-                  <Button variant="secondary" icon={<DoorOpen size={14} />} onClick={() => setEnding(selected)}>End</Button>
-                )}
                 {/* Arriving and leaving, in the order they happen. Only one
                     is ever offered, because only one is ever next. */}
-                {!selected.arrivedOn && selected.status !== 'cancelled' && (
+                {toArrive(selected) && (
                   <Button variant="primary" icon={<LogIn size={14} />} onClick={() => setArriving(selected)}>
                     Check in
                   </Button>
@@ -331,9 +349,6 @@ export default function Bookings() {
                     Check out
                   </Button>
                 )}
-                <Button variant="secondary" icon={<Pencil size={14} />} onClick={() => { setEditing(selected); setSelected(null) }}>
-                  Edit
-                </Button>
               </>
             )}
           </>
@@ -350,21 +365,47 @@ export default function Bookings() {
               <Chip className={STATUS_CHIP[selected.status]}>{BOOKING_STATUS_LABEL[selected.status]}</Chip>
             </div>
 
+            <div className="flex flex-wrap gap-2">
+              {mayEdit && !selected.departedOn && selected.status !== 'cancelled' && (
+                <Button size="sm" variant="secondary" icon={<Pencil size={13} />} onClick={() => { setEditing(selected); setSelected(null) }}>Edit or renew</Button>
+              )}
+              {selectedClient && selectedProperty && (
+                <Button size="sm" variant="secondary" icon={<Printer size={13} />} onClick={() => printAgreement(selected, selectedClient, selectedProperty, state.business)}>Print agreement</Button>
+              )}
+              {mayEdit && selected.mode !== 'short_stay' && !selected.departedOn && selected.status !== 'cancelled' && (
+                <Button size="sm" variant="secondary" onClick={() => setNoticing(selected)}>{selected.leavingOn ? 'Change notice' : 'Record notice'}</Button>
+              )}
+              {mayEdit && selected.leavingOn && !selected.departedOn && (
+                <Button size="sm" variant="secondary" onClick={() => { void save(() => api.withdrawNotice(selected.id), { title: 'Notice withdrawn', body: 'They are staying on.' }) }}>Withdraw notice</Button>
+              )}
+              {mayMoney && selected.status !== 'cancelled' && (
+                <Button size="sm" variant="secondary" onClick={() => setCharging(selected)}>Add a charge</Button>
+              )}
+              {mayEdit && toArrive(selected) && (
+                <Button size="sm" variant="secondary" icon={<Ban size={13} />} onClick={() => setCancelling(selected)}>Cancel agreement</Button>
+              )}
+              {mayEdit && !selected.arrivedOn && (
+                <Button size="sm" variant="ghost" icon={<Trash2 size={13} />} onClick={() => setRemoving(selected)}>Delete</Button>
+              )}
+            </div>
+
             <dl className="grid grid-cols-2 gap-x-4 gap-y-4 text-[13px]">
               <Detail label="Property" value={<Link to={`/properties/${selected.propertyId}`} className="text-ink hover:text-gold-text">{selectedProperty?.name}</Link>} />
               <Detail label="District" value={selectedProperty?.address.district ?? '—'} />
               <Detail label="Starts" value={`${mediumDate(selected.start)} · ${selected.checkIn}`} />
               <Detail
                 label="Ends"
-                value={selected.end ? `${mediumDate(selected.end)} · ${selected.checkOut}` : 'Open-ended — runs until notice'}
+                value={selected.end ? `${mediumDate(selected.end)} · ${selected.checkOut}` : 'Open-ended, until notice is given'}
               />
               <Detail label="Rate" value={`${money(selected.rate)} ${selected.mode === 'short_stay' ? 'per night' : 'per month'}`} />
-              <Detail label="Deposit held" value={money(selected.deposit)} />
+              {selected.leavingOn && !selected.departedOn && (
+                <Detail label="Notice" value={`Given ${selected.noticeGivenOn ? mediumDate(selected.noticeGivenOn) : ''}, leaving ${mediumDate(selected.leavingOn)}`} />
+              )}
               {selected.mode === 'rental' ? (
                 <>
-                  <Detail label="Advance taken" value={`${selected.advanceMonths} months · ${money(selected.rate * selected.advanceMonths)}`} />
+                  <Detail label="Paid in advance" value={`${selected.advanceMonths} month${selected.advanceMonths === 1 ? '' : 's'} · ${money(selected.rate * selected.advanceMonths)}`} />
                   <Detail label="Notice required" value={`${selected.noticeDays} days`} />
-                  <Detail label="Rent paid through" value={selected.paidThrough ? mediumDate(selected.paidThrough) : 'Advance not yet cleared'} />
+                  {can(state.role, 'view:payments') && <Detail label="Rent paid to" value={selected.paidThrough ? mediumDate(selected.paidThrough) : 'Advance not yet paid'} />}
                 </>
               ) : (
                 <Detail label="Guests" value={String(selected.guests)} />
@@ -436,23 +477,40 @@ export default function Bookings() {
               </div>
             )}
 
-            <div>
+            {can(state.role, 'view:payments') && (selected.deposit > 0 || deposit.taken > 0) && (
+              <div className="rounded-xl border border-line px-3.5 py-3">
+                <h4 className="text-[13px] font-semibold text-ink">Deposit</h4>
+                <p className="tnum mt-1.5 text-[12.5px] leading-relaxed text-ink-secondary">
+                  {deposit.taken === 0
+                    ? `${money(selected.deposit)} agreed, nothing paid yet.`
+                    : <>{money(deposit.held)} held for them{deposit.refunded > 0 ? `, ${money(deposit.refunded)} returned` : ''}{deposit.deducted > 0 ? `, ${money(deposit.deducted)} used` : ''}. It is theirs until returned or used, so it is not counted as income.</>}
+                </p>
+                {mayMoney && deposit.held > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    <Button size="sm" variant="secondary" onClick={() => setRefunding(selected)}>Return deposit</Button>
+                    <Button size="sm" variant="secondary" onClick={() => setDeducting(selected)}>Use for damage or arrears</Button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {selected.notes && <div>
               <h4 className="text-[13px] font-semibold text-ink">Notes</h4>
               <p className="mt-2 rounded-xl border border-line bg-surface-inset/60 p-3.5 text-[12.5px] leading-relaxed text-ink-secondary">{selected.notes}</p>
-            </div>
+            </div>}
 
             {can(state.role, 'view:payments') && selectedInvoices.length > 0 && (
               <div>
                 <h4 className="text-[13px] font-semibold text-ink">Linked charges</h4>
                 <ul className="mt-2 divide-y divide-[rgb(var(--c-border))] rounded-xl border border-line">
                   {selectedInvoices.map((i) => (
-                    <li key={i.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                    <li key={i.id}><Link to={`/payments?invoice=${i.id}`} className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-surface-inset/60">
                       <span className="min-w-0">
                         <span className="block truncate text-[12.5px] font-medium text-ink">{i.number}</span>
                         <span className="block truncate text-[11.5px] text-ink-muted">{i.memo} · due {shortDate(i.dueOn)}</span>
                       </span>
-                      <span className="tnum shrink-0 text-[12.5px] font-semibold text-ink">{money(i.amount)}</span>
-                    </li>
+                      <span className="tnum shrink-0 text-[12.5px] font-semibold text-ink">{i.type === 'credit_note' ? '− ' : ''}{money(i.amount)}</span>
+                    </Link></li>
                   ))}
                 </ul>
               </div>
@@ -461,15 +519,21 @@ export default function Bookings() {
             {selected.status !== 'completed' && selected.status !== 'cancelled' && (
               <div className="rounded-xl border border-gold/40 bg-gold-soft/40 p-3.5">
                 <p className="text-[12.5px] font-medium text-gold-ink">
-                  {isOpenEnded(selected)
-                    ? selected.paidThrough && daysBetween(iso(TODAY), selected.paidThrough) < 0
-                      ? `Rent lapsed ${Math.abs(daysBetween(iso(TODAY), selected.paidThrough))} days ago. The ${selected.advanceMonths}-month cycle is spent. Collect the next one before the arrears grow.`
-                      : selected.paidThrough
-                        ? `Rent is covered to ${mediumDate(selected.paidThrough)}, then the next ${selected.advanceMonths}-month cycle falls due. ${selected.noticeDays} days notice to end the tenancy.`
-                        : `The first ${selected.advanceMonths}-month advance is still to clear. Keys release once it does.`
-                    : selected.end && daysBetween(iso(TODAY), selected.end) >= 0
-                      ? `${selected.mode === 'short_stay' ? 'Check-out' : 'Lease end'} ${relativeDay(selected.end)}. Turnover and cleaning can be scheduled from the maintenance board.`
-                      : 'This agreement has run past its end date. Confirm the renewal or close it off.'}
+                  {!selected.arrivedOn
+                    ? daysBetween(iso(TODAY), selected.start) >= 0
+                      ? `Due to arrive ${relativeDay(selected.start)}. Check them in when the keys change hands.`
+                      : `Due ${relativeDay(selected.start)} and not checked in. Check them in with the day they arrived, or cancel.`
+                    : selected.leavingOn ? `Leaving ${relativeDay(selected.leavingOn)}. No rent is raised past that day.`
+                      : isOpenEnded(selected)
+                        ? !can(state.role, 'view:payments') ? `${selected.noticeDays} days' notice ends the tenancy.`
+                          : selected.paidThrough && daysBetween(iso(TODAY), selected.paidThrough) < 0
+                            ? `Rent is paid only to ${mediumDate(selected.paidThrough)}. Collect what is owing before it grows.`
+                            : selected.paidThrough
+                              ? `Rent is paid to ${mediumDate(selected.paidThrough)}. The next month is raised on its own as it falls due.`
+                              : 'The opening advance has not been paid yet.'
+                        : selected.end && daysBetween(iso(TODAY), selected.end) >= 0
+                          ? `${selected.mode === 'short_stay' ? 'Check-out' : 'The term ends'} ${relativeDay(selected.end)}.`
+                          : 'This has run past its end date. Agree a new one with Edit, or check them out.'}
                 </p>
               </div>
             )}
@@ -480,20 +544,11 @@ export default function Bookings() {
       <BookingFormModal open={creating} onClose={() => setCreating(false)} />
       <BookingFormModal open={!!editing} onClose={() => setEditing(null)} booking={editing ?? undefined} />
 
-      <ConfirmDelete
-        open={!!ending}
-        onClose={() => setEnding(null)}
-        title="End this agreement"
-        subject={`${ending?.reference} closes today and ${property(ending)?.name ?? 'the unit'} becomes available.`}
-        consequences={['Charges already raised stay on the ledger']}
-        confirmLabel="End agreement"
-        onConfirm={() => {
-          if (!ending) return
-          dispatch({ type: 'end-booking', booking: endBooking(ending, iso(TODAY)) })
-          toast({ title: `${ending.reference} ended`, body: 'The unit is now available.', tone: 'success' })
-          setSelected(null)
-        }}
-      />
+      <CancelBookingModal booking={cancelling} onClose={() => setCancelling(null)} />
+      <NoticeModal booking={noticing} onClose={() => setNoticing(null)} />
+      <PaymentModal deposit={refunding} onClose={() => setRefunding(null)} />
+      <DeductModal booking={deducting} onClose={() => setDeducting(null)} />
+      <ChargeModal open={!!charging} booking={charging ?? undefined} onClose={() => setCharging(null)} />
 
       <ArrivalModal
         booking={arriving}
@@ -513,24 +568,19 @@ export default function Bookings() {
         onClose={() => setRemoving(null)}
         title="Delete this agreement"
         subject={removingBlockers.length
-          ? `${removing?.reference} has history, so it is kept rather than deleted. End it instead — `
-            + 'the unit frees up and every charge stays on the ledger where it belongs.'
+          ? `${removing?.reference} has money or history against it, so it is kept rather than deleted. `
+            + 'Cancelling frees the unit and keeps the record.'
           : `${removing?.reference} will be removed entirely, as though it had never been made.`}
         blockers={removingBlockers}
         consequences={removingCharges.length
           ? [`${removingCharges.length} unpaid ${removingCharges.length === 1 ? 'charge' : 'charges'} it raised`]
           : []}
-        alternative={removing && !removing.departedOn && removing.status !== 'cancelled' ? {
-          label: 'End agreement',
-          onSelect: () => setEnding(removing),
+        alternative={removing && toArrive(removing) ? {
+          label: 'Cancel it instead',
+          onSelect: () => setCancelling(removing),
         } : undefined}
         confirmLabel="Delete agreement"
-        onConfirm={() => {
-          if (!removing) return
-          dispatch({ type: 'delete-booking', id: removing.id })
-          toast({ title: `${removing.reference} deleted`, tone: 'default' })
-          setSelected(null)
-        }}
+        onConfirm={() => save(() => api.deleteBooking(removing!.id), { title: `${removing!.reference} deleted` })}
       />
     </>
   )
@@ -539,7 +589,7 @@ export default function Bookings() {
 function Detail({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div>
-      <dt className="text-[11.5px] uppercase tracking-[0.08em] text-ink-muted">{label}</dt>
+      <dt className="text-[12px] text-ink-muted">{label}</dt>
       <dd className="mt-1 text-[13px] text-ink-secondary">{value}</dd>
     </div>
   )
@@ -562,11 +612,13 @@ function ArrivalModal({
   onClose: () => void
   onDone: () => void
 }) {
-  const { state, dispatch, toast } = useStore()
+  const { state } = useStore()
+  const { busy, run } = useSave()
   const [on, setOn] = useState(iso(TODAY))
   const arriving = kind === 'in'
 
-  useEffect(() => { if (booking) setOn(iso(TODAY)) }, [booking])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (booking) setOn(iso(TODAY)) }, [booking?.id])
 
   const property = state.properties.find((p) => p.id === booking?.propertyId)
   const client = state.clients.find((c) => c.id === booking?.clientId)
@@ -575,7 +627,8 @@ function ArrivalModal({
      default, because the days are what the home was worth; off is a
      deliberate decision — a late cancellation nobody is refunding. */
   const [settle, setSettle] = useState(true)
-  useEffect(() => { if (booking) setSettle(true) }, [booking])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (booking) setSettle(true) }, [booking?.id])
 
   /* What the days come to, recomputed on every change of the date, so the
      figure somebody is agreeing to is the one on screen when they press
@@ -590,40 +643,29 @@ function ArrivalModal({
   const owed = settlement?.outstanding ?? 0
   const balance = settle && settlement ? settlement.balance : owed
 
+  const today = iso(TODAY)
+  const problem = !on ? 'Choose the date.' : on > today ? 'That day has not happened yet.'
+    : !arriving && booking?.arrivedOn && on < booking.arrivedOn ? `They arrived on ${mediumDate(booking.arrivedOn)}, so they cannot have left before that.` : null
+
   const early = !!booking && arriving && on < booking.start
   const late = !!booking && !arriving && !!booking.end && on > booking.end
 
-  const confirm = () => {
-    if (!booking) return
-    if (arriving) {
-      dispatch({ type: 'check-in', id: booking.id, on })
-      toast({
-        title: `${client?.name ?? 'Guest'} checked in`,
-        body: `${property?.name ?? 'The unit'} is now occupied.`,
-        tone: 'success',
-      })
-      onDone()
-      return
-    }
-
-    /* Raised locally so the ledger moves under the press. The server
-       works the same figures out from its own copy of the charges and
-       replaces these; it never takes an amount from the browser. */
-    const invoices = settle
-      ? settlementCharges({ ...booking, departedOn: on }, state.invoices, on, state.invoices)
-      : []
-
-    dispatch({ type: 'check-out', id: booking.id, on, settle, invoices })
-    toast({
-      title: `${client?.name ?? 'Guest'} checked out`,
-      body: balance > 0
-        ? `${property?.name ?? 'The unit'} is available. ${money(balance)} is still outstanding.`
-        : balance < 0
-          ? `${property?.name ?? 'The unit'} is available. ${money(Math.abs(balance))} is owed back to them.`
-          : `${property?.name ?? 'The unit'} is available and the account is clear.`,
-      tone: balance > 0 ? 'critical' : 'success',
-    })
-    onDone()
+  const confirm = async () => {
+    if (!booking || problem) return
+    const who = client?.name ?? 'Guest'
+    const where = property?.name ?? 'The unit'
+    const ok = await run(
+      () => (arriving ? api.checkIn(booking.id, on) : api.checkOut(booking.id, on, settle)),
+      arriving
+        ? { title: `${who} checked in`, body: `${where} is now occupied.` }
+        : {
+          title: `${who} checked out`,
+          body: balance > 0 ? `${where} is available. ${money(balance)} is still outstanding.`
+            : balance < 0 ? `${where} is available. ${money(Math.abs(balance))} is owed back to them.`
+              : `${where} is available and nothing is outstanding.`,
+        },
+    )
+    if (ok) onDone()
   }
 
   return (
@@ -640,9 +682,10 @@ function ArrivalModal({
           <Button
             variant="primary"
             icon={arriving ? <LogIn size={14} /> : <LogOut size={14} />}
-            onClick={confirm}
+            disabled={busy || !!problem}
+            onClick={() => { void confirm() }}
           >
-            {arriving ? 'Check in' : 'Check out'}
+            {busy ? 'Saving…' : arriving ? 'Check in' : 'Check out'}
           </Button>
         </>
       }
@@ -651,11 +694,12 @@ function ArrivalModal({
         <Field
           label={arriving ? 'Date they arrived' : 'Date they left'}
           id="ar-date"
+          error={problem ?? undefined}
           hint={arriving
             ? 'Today unless they came on a different day.'
             : 'The unit becomes available from this date, not from today.'}
         >
-          <Input id="ar-date" type="date" value={on} onChange={(e) => setOn(e.target.value)} />
+          <Input id="ar-date" type="date" max={today} min={arriving ? undefined : booking?.arrivedOn ?? undefined} value={on} onChange={(e) => setOn(e.target.value)} />
         </Field>
 
         {early && (
@@ -666,17 +710,17 @@ function ArrivalModal({
         )}
         {late && (
           <p className="rounded-xl border border-line bg-surface-inset/60 px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-secondary">
-            That is after the agreement ends on {mediumDate(booking!.end!)}. Recorded as written —
-            an overstay is a fact, not an error.
+            That is after the agreement ends on {mediumDate(booking!.end!)}. The extra days are
+            charged below unless you choose not to.
           </p>
         )}
 
-        {!arriving && settlement && (
+        {!arriving && settlement && can(state.role, 'view:payments') && (
           <SettlementPanel
             settlement={settlement}
             settle={settle}
             onSettle={setSettle}
-            deposit={booking?.deposit ?? 0}
+            deposit={depositPosition(state.invoices.filter((i) => i.bookingId === booking?.id)).held}
             reference={booking?.reference ?? ''}
           />
         )}
@@ -728,7 +772,7 @@ function SettlementPanel({
 
         {settle && credit > 0 && (
           <div className="flex justify-between gap-3 border-t border-line pt-2">
-            <dt className="text-ink-secondary">{days(unusedDays)} not used — credited</dt>
+            <dt className="text-ink-secondary">{days(unusedDays)} not used, credited</dt>
             <dd className="tnum text-status-good-ink">− {money(credit)}</dd>
           </div>
         )}
@@ -758,7 +802,7 @@ function SettlementPanel({
             {credit > 0 && due > 0
               ? `Raises a credit note for the ${days(unusedDays)} nobody used and a charge for the ${days(extraDays)} beyond what was billed, both against ${reference}.`
               : credit > 0
-                ? `Raises a credit note against ${reference}. The charges already sent are left exactly as they were sent — this is a separate document, so the history stands.`
+                ? `Raises a credit note against ${reference}. It takes the unused days off what they owe, and anything left over is yours to refund.`
                 : `Raises a charge against ${reference} for the days lived through that nothing covered, at the rate that was already running.`}
           </p>
         </div>
@@ -770,8 +814,8 @@ function SettlementPanel({
 
       {deposit > 0 && (
         <p className="mt-2 text-[12px] leading-relaxed text-ink-muted">
-          {money(deposit)} is held as a deposit. Returning it is a payment you record
-          separately — this does not do it.
+          {money(deposit)} of their deposit is still held. After you have inspected the unit,
+          return it or use it from this agreement.
         </p>
       )}
     </div>

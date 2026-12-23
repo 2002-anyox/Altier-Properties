@@ -134,6 +134,27 @@
       "when": 1788419300000,
       "tag": "0018_one_tenancy_per_unit",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1788419400000,
+      "tag": "0019_ledger_documents_expenses",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1788505800000,
+      "tag": "0020_tenant_invitations",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1788505900000,
+      "tag": "0021_ask_once",
+      "breakpoints": true
     }
   ]
 }

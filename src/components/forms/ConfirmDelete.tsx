@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { AlertTriangle, Trash2 } from 'lucide-react'
 import { Button, Modal } from '../ui'
 
@@ -17,18 +18,28 @@ import { Button, Modal } from '../ui'
  */
 export function ConfirmDelete({
   open, onClose, onConfirm, title, subject, consequences = [], blockers = [],
-  alternative, confirmLabel = 'Delete',
+  alternative, confirmLabel = 'Delete', undoable,
 }: {
   open: boolean
   onClose: () => void
-  onConfirm: () => void
+  /** The dialog closes once this answers true, and stays up if it does not. */
+  onConfirm: () => Promise<boolean>
   title: string
   subject: string
   consequences?: string[]
   blockers?: string[]
   alternative?: { label: string; onSelect: () => void }
   confirmLabel?: string
+  /** Said in place of "This cannot be undone", where it can be. */
+  undoable?: string
 }) {
+  const [busy, setBusy] = useState(false)
+  const confirm = async () => {
+    setBusy(true)
+    const ok = await onConfirm()
+    setBusy(false)
+    if (ok) onClose()
+  }
   const blocked = blockers.length > 0
   const listed = blocked ? blockers : consequences
   return (
@@ -51,12 +62,12 @@ export function ConfirmDelete({
           <>
             <Button variant="secondary" onClick={onClose}>Cancel</Button>
             <Button
-              variant="primary"
+              variant="danger"
               icon={<Trash2 size={14} />}
-              className="!bg-[rgb(var(--c-status-critical))] hover:!bg-[rgb(var(--c-status-critical))]/90"
-              onClick={() => { onConfirm(); onClose() }}
+              disabled={busy}
+              onClick={() => { void confirm() }}
             >
-              {confirmLabel}
+              {busy ? 'Working…' : confirmLabel}
             </Button>
           </>
         )
@@ -86,7 +97,7 @@ export function ConfirmDelete({
               </ul>
             </>
           )}
-          {!blocked && <p className="mt-3 text-[12.5px] text-ink-muted">This cannot be undone.</p>}
+          {!blocked && <p className="mt-3 text-[12.5px] text-ink-muted">{undoable ?? 'This cannot be undone.'}</p>}
         </div>
       </div>
     </Modal>

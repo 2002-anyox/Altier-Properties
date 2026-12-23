@@ -2,9 +2,12 @@ import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, CalendarPlus } from 'lucide-react'
 import { Button, EmptyState, Field, Input, Modal, NumberInput, Select, Textarea } from '../ui'
 import { useStore } from '../../lib/store.js'
+import { api } from '../../lib/api.js'
+import { LAW, termsWarnings } from '../../lib/rules.js'
+import { useSave } from './useSave.js'
 import {
-  advanceFloor, applyPropertyTerms, bookingDraftFrom, editBooking, emptyBookingDraft,
-  newBooking, openingCharges, type BookingDraft,
+  applyPropertyTerms, bookingDraftFrom, editBooking, emptyBookingDraft,
+  newBooking, type BookingDraft,
 } from '../../lib/create.js'
 import { MODE_LABEL, fieldsFor, modeSummary } from '../../lib/agreement.js'
 import { holdBlocking, holdsOf, whyBlocked } from '../../lib/occupancy.js'
@@ -34,7 +37,8 @@ export function BookingFormModal({
   clientId?: string
   booking?: Booking
 }) {
-  const { state, dispatch, toast } = useStore()
+  const { state } = useStore()
+  const { busy, run } = useSave()
   const editing = !!booking
 
   const lettable = useMemo(
@@ -56,7 +60,10 @@ export function BookingFormModal({
     const property = state.properties.find((p) => p.id === id)
     const base = emptyBookingDraft(id, client?.id ?? '')
     setDraft(property ? applyPropertyTerms(property, base) : base)
-  }, [open, propertyId, clientId, booking, lettable, state.properties, state.clients, state.bookings])
+    /* Only when it opens: a refresh in the background must not put the
+       form back to the start while it is being filled in. */
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, propertyId, clientId, booking?.id])
 
   const set = <K extends keyof BookingDraft>(key: K, value: BookingDraft[K]) =>
     setDraft((d) => ({ ...d, [key]: value }))
@@ -91,7 +98,7 @@ export function BookingFormModal({
   const shape = fieldsFor(draft.mode)
   const rental = draft.mode === 'rental'
   const shortStay = draft.mode === 'short_stay'
-  const floor = advanceFloor(draft.mode)
+  const warnings = termsWarnings(draft, booking?.rate)
 
   /* Somebody who has not moved out of their last home cannot be placed in
      another one. Found here before the click and refused again on the
@@ -125,25 +132,18 @@ export function BookingFormModal({
     return { rent, months, nights, total: rent + draft.deposit }
   }, [rental, shortStay, draft.advanceMonths, draft.rate, draft.deposit, draft.start, draft.end])
 
-  const submit = () => {
+  const submit = async () => {
     if (problem) return
     if (booking) {
-      dispatch({ type: 'update-booking', booking: editBooking(booking, draft) })
-      toast({ title: `Agreement ${booking.reference} updated`, tone: 'success' })
-      onClose()
+      if (await run(() => api.updateBooking(editBooking(booking, draft)), { title: `Agreement ${booking.reference} updated` })) onClose()
       return
     }
     const created = newBooking(draft, state.bookings)
-    const invoices = openingCharges(created, state.invoices)
-    dispatch({ type: 'add-booking', booking: created, invoices })
-    toast({
-      title: `Agreement ${created.reference} created`,
-      body: invoices.length
-        ? `${client?.name ?? 'The client'} owes ${money(opening.total)} to move in.`
-        : `${client?.name ?? 'The client'} is committed to the unit.`,
-      tone: 'success',
-    })
-    onClose()
+    const ok = await run(() => api.addBooking(created), (p) => ({
+      title: `Agreement ${p.bookings.find((b) => b.id === created.id)?.reference ?? created.reference} created`,
+      body: `${client?.name ?? 'The client'} owes ${money(opening.total)} to move in.`,
+    }))
+    if (ok) onClose()
   }
 
   const blocked = state.clients.length === 0 || lettable.length === 0
@@ -165,8 +165,8 @@ export function BookingFormModal({
               on a disabled one, which tells nobody anything. */}
           {problem && <p className="mr-auto max-w-[60%] self-center text-[12px] leading-snug text-ink-muted">{problem}</p>}
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" icon={<CalendarPlus size={14} />} onClick={submit} disabled={!!problem}>
-            {editing ? 'Save changes' : 'Create agreement'}
+          <Button variant="primary" icon={<CalendarPlus size={14} />} onClick={() => { void submit() }} disabled={!!problem || busy}>
+            {busy ? 'Saving…' : editing ? 'Save changes' : 'Create agreement'}
           </Button>
         </>
       )}
@@ -260,10 +260,10 @@ export function BookingFormModal({
                 <Field
                   label="Months paid up front"
                   id="bf-advance"
-                  hint={`At least ${floor}, so a tenant cannot leave after one or two.`}
+                  hint={`The law lets you ask for up to ${LAW.advanceMonths}.`}
                 >
                   <NumberInput
-                    id="bf-advance" min={floor} max={60} stepper
+                    id="bf-advance" min={1} max={60} stepper
                     value={draft.advanceMonths} onChange={(v) => set('advanceMonths', v)}
                   />
                 </Field>
@@ -273,6 +273,13 @@ export function BookingFormModal({
                   <NumberInput id="bf-notice" min={0} max={365} suffix="days" value={draft.noticeDays} onChange={(v) => set('noticeDays', v)} />
                 </Field>
               )}
+            </div>
+          )}
+
+          {warnings.length > 0 && (
+            <div role="status" className="flex gap-3 rounded-2xl border border-line bg-status-warning-soft p-4 text-[12.5px] leading-relaxed text-ink-secondary">
+              <AlertTriangle size={16} className="mt-0.5 shrink-0 text-status-warning-ink" aria-hidden />
+              <ul className="space-y-1.5">{warnings.map((w) => <li key={w}>{w}</li>)}</ul>
             </div>
           )}
 
@@ -322,12 +329,12 @@ export function BookingFormModal({
               </div>
             </dl>
             <p className="mt-3 text-[12px] text-ink-muted">
-              Both are raised unpaid — record the payment once the money arrives.
+              Both are raised unpaid. Record the payment once the money arrives.
             </p>
           </div>
           )}
 
-          <Field label="Notes" id="bf-notes">
+          <Field label="Notes" id="bf-notes" hint="For staff. The tenant does not see this.">
             <Textarea id="bf-notes" value={draft.notes} onChange={(e) => set('notes', e.target.value)} placeholder="Handover arrangements, agreed conditions…" />
           </Field>
         </div>

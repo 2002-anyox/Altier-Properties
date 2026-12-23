@@ -14,7 +14,7 @@
  * ------------------------------------------------------------------ */
 
 import { randomBytes, createHash, randomUUID } from 'node:crypto'
-import { and, eq, gte, inArray, sql } from 'drizzle-orm'
+import { and, eq, gte, inArray, ne, or, sql } from 'drizzle-orm'
 import { PLANS, TRIAL_DAYS, type Plan } from '../src/lib/plans.js'
 import type { Db } from './db/client.js'
 import * as t from './db/schema.js'
@@ -247,9 +247,14 @@ export async function defaultOrganization(db: Db, profileId: string): Promise<st
 export async function permissionMatrix(
   db: Db, organizationId: string,
 ): Promise<Record<Role, Permission[]>> {
-  const rows = await db.select().from(t.rolePermissions)
-    .where(eq(t.rolePermissions.organizationId, organizationId))
+  return matrixFrom(await db.select().from(t.rolePermissions)
+    .where(eq(t.rolePermissions.organizationId, organizationId)))
+}
 
+/** The published defaults, with one workspace's own changes on top. */
+export function matrixFrom(
+  rows: Array<Pick<typeof t.rolePermissions.$inferSelect, 'role' | 'permission' | 'allowed'>>,
+): Record<Role, Permission[]> {
   const out = Object.fromEntries(
     Object.entries(DEFAULT_PERMISSIONS).map(([role, list]) => [role, new Set(list)]),
   ) as Record<Role, Set<Permission>>
@@ -402,6 +407,55 @@ export async function inviteMember(
   return { id, token, email, role: input.role, usage }
 }
 
+/**
+ * Invites a tenant or guest to see their own record.
+ *
+ * Works for an address that already has an account, which making them a
+ * login could not: accepting is what shows the address is theirs. Asking
+ * again replaces the earlier link, because only its hash was kept and
+ * there is no way to show it twice.
+ */
+export async function inviteTenant(
+  db: Db, organizationId: string, invitedBy: string, client: { id: string; email: string },
+) {
+  const email = client.email.trim().toLowerCase()
+  if (!email) throw new BadInvitation('Add an email address to this record first.')
+  const taken = await db.select({ clientId: t.organizationMembers.clientId })
+    .from(t.organizationMembers)
+    .innerJoin(t.profiles, eq(t.profiles.id, t.organizationMembers.profileId))
+    .where(and(
+      eq(t.organizationMembers.organizationId, organizationId),
+      or(eq(t.organizationMembers.clientId, client.id), sql`lower(${t.profiles.email}) = ${email}`),
+    ))
+  if (taken.some((m) => m.clientId === client.id)) throw new BadInvitation('They can already sign in.')
+  if (taken.length) {
+    throw new BadInvitation(`${email} already signs in to this workspace as somebody else. Give this record its own address.`)
+  }
+  await withdrawTenantInvitation(db, organizationId, client.id)
+  await assertSeatAvailable(db, organizationId, 'tenant')
+
+  const token = randomBytes(32).toString('base64url')
+  await db.insert(t.invitations).values({
+    id: `inv-${randomUUID().slice(0, 8)}`,
+    organizationId, email, role: 'tenant', title: 'Tenant portal', clientId: client.id,
+    tokenHash: digest(token), invitedBy,
+    expiresAt: new Date(Date.now() + INVITE_DAYS * 86_400_000),
+  })
+  return { token, email }
+}
+
+/** Withdraws the open link for one tenant, and says whether there was one. */
+export async function withdrawTenantInvitation(db: Db, organizationId: string, clientId: string) {
+  const open = and(
+    eq(t.invitations.organizationId, organizationId),
+    eq(t.invitations.clientId, clientId),
+    eq(t.invitations.status, 'pending'),
+  )
+  const rows = await db.select({ id: t.invitations.id }).from(t.invitations).where(open)
+  if (rows.length) await db.update(t.invitations).set({ status: 'revoked' }).where(open)
+  return rows.length > 0
+}
+
 export class BadInvitation extends Error {}
 
 /* ------------------------------ sign-up ---------------------------- *
@@ -504,6 +558,8 @@ export const openInvitations = (db: Db, organizationId: string) =>
     .where(and(
       eq(t.invitations.organizationId, organizationId),
       eq(t.invitations.status, 'pending'),
+      /* Tenants are listed with the tenants, not with the staff. */
+      ne(t.invitations.role, 'tenant'),
     ))
     .orderBy(t.invitations.createdAt)
 
@@ -522,6 +578,7 @@ export async function invitationByToken(db: Db, token: string) {
     role: t.invitations.role,
     title: t.invitations.title,
     status: t.invitations.status,
+    clientId: t.invitations.clientId,
     expiresAt: t.invitations.expiresAt,
   })
     .from(t.invitations)
@@ -608,6 +665,7 @@ export async function acceptInvitation(db: Db, token: string, input: {
     role: invitation.role,
     title: invitation.title,
     status: 'active',
+    clientId: invitation.clientId,
     since: dayIn(DEFAULT_TIMEZONE),
   })
 
@@ -704,11 +762,6 @@ export async function createWorkspace(db: Db, input: {
     checkInLeadHours: r.checkInLeadHours,
     vacancyAlertDays: r.vacancyAlertDays,
     maintenanceLeadDays: r.maintenanceLeadDays,
-    channels: r.channels,
-    quietHoursEnabled: r.quietHours.enabled,
-    quietHoursFrom: r.quietHours.from,
-    quietHoursTo: r.quietHours.to,
-    digest: r.digest,
   })
 
   return { organizationId, memberId, slug }

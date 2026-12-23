@@ -6,6 +6,7 @@ import { Wordmark } from '../components/layout/Wordmark.js'
 import { useStore } from '../lib/store.js'
 import { SsoButtons, rememberSignIn, useSsoProviders } from '../components/auth/SsoButtons.js'
 import { goTo } from '../lib/hash.js'
+import { CONTACT_EMAIL } from '../lib/contact.js'
 
 /**
  * The door. Two states: an ordinary sign-in, and — on a database where no
@@ -160,7 +161,7 @@ export default function SignIn() {
             <Field
               label={setup ? 'Choose a password' : 'Password'}
               id="si-password"
-              hint={setup ? 'At least 10 characters. Length beats punctuation.' : undefined}
+              hint={setup ? 'At least 10 characters.' : undefined}
               action={setup ? undefined : (
                 <button
                   type="button"
@@ -183,11 +184,12 @@ export default function SignIn() {
 
             {help && !setup && (
               <p className="rounded-xl border border-line bg-surface-inset/60 px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-secondary">
-                There is no self-service reset: Altier sends no email, so a reset
-                link would have nowhere to go. An owner can set a new password for
-                you from <span className="font-medium text-ink">Team &amp; access</span>,
-                and it takes them about ten seconds. If you are the owner and locked
-                out, whoever administers your database can do it directly.
+                Altier does not send email, so ask an owner to set a new password for
+                you from <span className="font-medium text-ink">Team &amp; access</span>.
+                Tenants ask their landlord for a new link.
+                {CONTACT_EMAIL
+                  ? ` If you are the only owner, write to ${CONTACT_EMAIL}.`
+                  : ' If you are the only owner, contact whoever set Altier up for you.'}
               </p>
             )}
 

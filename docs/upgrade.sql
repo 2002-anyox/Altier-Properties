@@ -1614,4 +1614,480 @@ ALTER TABLE bookings
   END IF;
 END $mig_18$;
 
+-- ---------------------------------------------------------------
+-- migration: 0019_ledger_documents_expenses
+-- ---------------------------------------------------------------
+DO $mig_19$
+BEGIN
+  IF EXISTS (SELECT 1 FROM "drizzle"."__drizzle_migrations" WHERE hash = 'c7c41af3e2966b897ef4906e0cb1b5ef2150cec3096a1c543ae44719f2d1b69b') THEN
+    RAISE NOTICE 'already applied: 0019_ledger_documents_expenses';
+  ELSE
+    EXECUTE $mig_19_sql$
+-- ---------------------------------------------------------------
+-- The money that moved, the papers themselves, and what a unit costs
+--
+-- An invoice kept one paid figure, one date and one method, so a second
+-- part payment overwrote the first and there was nothing to print a
+-- receipt from. Documents were a name and a size with no file behind
+-- them. And nothing recorded what a landlord spends on a unit, who owns
+-- it, or what the manager keeps for running it, so there was no way to
+-- draw up the statement an agency owes its landlords every month.
+-- ---------------------------------------------------------------
+
+ALTER TYPE "payment_method" ADD VALUE IF NOT EXISTS 'cheque';
+ALTER TYPE "payment_method" ADD VALUE IF NOT EXISTS 'deposit';
+ALTER TYPE "payment_method" ADD VALUE IF NOT EXISTS 'credit';
+ALTER TYPE "document_category" ADD VALUE IF NOT EXISTS 'other';
+
+-- ------------------------------ payments -----------------------------
+-- One row per movement of money. `refund` is money handed back against a
+-- deposit; a refunded credit note is a `payment` on the credit note, whose
+-- type already says it points outward. A mistake is voided with a reason,
+-- never deleted: the receipt was handed to somebody.
+CREATE TABLE "payments" (
+  "id" text PRIMARY KEY,
+  "organization_id" text NOT NULL REFERENCES "organizations"("id") ON DELETE CASCADE,
+  "invoice_id" text NOT NULL REFERENCES "invoices"("id") ON DELETE CASCADE,
+  "kind" text NOT NULL DEFAULT 'payment',
+  "number" text NOT NULL,
+  "amount" bigint NOT NULL,
+  "method" "payment_method" NOT NULL,
+  "provider" text NOT NULL DEFAULT '',
+  "reference" text NOT NULL DEFAULT '',
+  "note" text NOT NULL DEFAULT '',
+  "paid_on" date NOT NULL,
+  "recorded_by" text NOT NULL DEFAULT '',
+  "created_at" timestamp with time zone NOT NULL DEFAULT now(),
+  "voided_at" timestamp with time zone,
+  "voided_by" text NOT NULL DEFAULT '',
+  "void_reason" text NOT NULL DEFAULT '',
+  CONSTRAINT "payments_amount_positive" CHECK ("amount" > 0),
+  CONSTRAINT "payments_kind_known" CHECK ("kind" IN ('payment', 'refund'))
+);
+CREATE UNIQUE INDEX "payments_number_per_org" ON "payments" ("organization_id", "number");
+CREATE INDEX "payments_invoice_idx" ON "payments" ("invoice_id");
+
+-- What was already recorded becomes the first entry against each charge.
+INSERT INTO "payments" ("id", "organization_id", "invoice_id", "kind", "number", "amount", "method", "paid_on", "recorded_by")
+SELECT 'pay-' || i.id, i.organization_id, i.id, 'payment',
+       CASE WHEN i.type = 'credit_note' THEN 'RFD-' ELSE 'RCT-' END
+         || lpad((row_number() OVER (
+              PARTITION BY i.organization_id, (i.type = 'credit_note') ORDER BY i.paid_on, i.number))::text, 5, '0'),
+       i.paid_amount, coalesce(i.method, 'bank_transfer'), i.paid_on, 'Brought forward'
+FROM "invoices" i
+WHERE i.paid_amount > 0 AND i.paid_on IS NOT NULL;
+
+ALTER TABLE "payments" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "payments" FORCE ROW LEVEL SECURITY;
+-- Whoever may see the charge may see what was paid on it: the invoices
+-- policy answers for both, by property for staff and by name for a tenant.
+CREATE POLICY "payments_read" ON "payments" FOR SELECT TO altier_app
+  USING (altier_is_super_admin() OR (organization_id = altier_org()
+    AND invoice_id IN (SELECT id FROM invoices)));
+CREATE POLICY "payments_create" ON "payments" FOR INSERT TO altier_app
+  WITH CHECK (organization_id = altier_org() AND NOT altier_is_tenant()
+    AND invoice_id IN (SELECT id FROM invoices));
+CREATE POLICY "payments_change" ON "payments" FOR UPDATE TO altier_app
+  USING (organization_id = altier_org() AND NOT altier_is_tenant()
+    AND invoice_id IN (SELECT id FROM invoices))
+  WITH CHECK (organization_id = altier_org() AND NOT altier_is_tenant()
+    AND invoice_id IN (SELECT id FROM invoices));
+-- No policy for DELETE, so nobody can: a receipt is voided, not erased.
+
+-- ------------------------------ files --------------------------------
+-- The bytes, apart from the row that describes them, so listing documents
+-- never reads a megabyte of PDF. Each file belongs to exactly one record,
+-- and who may read it is whatever that record's own policy says.
+CREATE TABLE "document_files" (
+  "id" text PRIMARY KEY,
+  "organization_id" text NOT NULL REFERENCES "organizations"("id") ON DELETE CASCADE,
+  "property_document_id" text UNIQUE REFERENCES "property_documents"("id") ON DELETE CASCADE,
+  "client_document_id" text UNIQUE REFERENCES "client_documents"("id") ON DELETE CASCADE,
+  "mime" text NOT NULL,
+  "content" bytea NOT NULL,
+  CONSTRAINT "document_files_one_parent"
+    CHECK (("property_document_id" IS NULL) <> ("client_document_id" IS NULL)),
+  CONSTRAINT "document_files_size" CHECK (octet_length("content") BETWEEN 1 AND 4194304)
+);
+CREATE INDEX "document_files_org_idx" ON "document_files" ("organization_id");
+ALTER TABLE "document_files" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "document_files" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "document_files_read" ON "document_files" FOR SELECT TO altier_app
+  USING (organization_id = altier_org() AND (
+    property_document_id IN (SELECT id FROM property_documents)
+    OR client_document_id IN (SELECT id FROM client_documents)));
+CREATE POLICY "document_files_create" ON "document_files" FOR INSERT TO altier_app
+  WITH CHECK (organization_id = altier_org() AND NOT altier_is_tenant() AND (
+    property_document_id IN (SELECT id FROM property_documents)
+    OR client_document_id IN (SELECT id FROM client_documents)));
+CREATE POLICY "document_files_remove" ON "document_files" FOR DELETE TO altier_app
+  USING (organization_id = altier_org() AND NOT altier_is_tenant() AND (
+    property_document_id IN (SELECT id FROM property_documents)
+    OR client_document_id IN (SELECT id FROM client_documents)));
+
+-- ----------------------------- expenses ------------------------------
+CREATE TABLE "expenses" (
+  "id" text PRIMARY KEY,
+  "organization_id" text NOT NULL REFERENCES "organizations"("id") ON DELETE CASCADE,
+  "property_id" text NOT NULL REFERENCES "properties"("id") ON DELETE CASCADE,
+  "category" text NOT NULL,
+  "description" text NOT NULL,
+  "vendor" text NOT NULL DEFAULT '',
+  "reference" text NOT NULL DEFAULT '',
+  "amount" bigint NOT NULL,
+  "spent_on" date NOT NULL,
+  "recorded_by" text NOT NULL DEFAULT '',
+  "created_at" timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT "expenses_amount_positive" CHECK ("amount" > 0),
+  CONSTRAINT "expenses_category_known" CHECK ("category" IN (
+    'utilities', 'security', 'cleaning', 'repairs', 'insurance', 'rates_taxes',
+    'commission', 'legal', 'supplies', 'other'))
+);
+CREATE INDEX "expenses_org_idx" ON "expenses" ("organization_id", "spent_on");
+CREATE INDEX "expenses_property_idx" ON "expenses" ("property_id");
+ALTER TABLE "expenses" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "expenses" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "expenses_isolation" ON "expenses" FOR ALL TO altier_app
+  USING (altier_is_super_admin() OR (organization_id = altier_org()
+    AND NOT altier_is_tenant() AND altier_may_see_property(property_id)))
+  WITH CHECK (organization_id = altier_org()
+    AND NOT altier_is_tenant() AND altier_may_see_property(property_id));
+
+-- ----------------- whose unit it is, and the manager's fee -----------
+ALTER TABLE "properties" ADD COLUMN "landlord_id" text REFERENCES "clients"("id") ON DELETE SET NULL;
+ALTER TABLE "properties" ADD COLUMN "management_fee_pct" real NOT NULL DEFAULT 0;
+ALTER TABLE "properties" ADD CONSTRAINT "properties_fee_range"
+  CHECK ("management_fee_pct" >= 0 AND "management_fee_pct" <= 100);
+CREATE INDEX "properties_landlord_idx" ON "properties" ("landlord_id");
+
+-- ------------------------------ notice -------------------------------
+ALTER TABLE "bookings" ADD COLUMN "notice_given_on" date;
+ALTER TABLE "bookings" ADD COLUMN "leaving_on" date;
+ALTER TABLE "bookings" ADD CONSTRAINT "bookings_notice_complete"
+  CHECK (("notice_given_on" IS NULL) = ("leaving_on" IS NULL)
+    AND ("leaving_on" IS NULL OR "leaving_on" >= "notice_given_on"));
+
+-- ----------------- what goes at the top of a receipt -----------------
+ALTER TABLE "organizations" ADD COLUMN "phone" text NOT NULL DEFAULT '';
+ALTER TABLE "organizations" ADD COLUMN "email" text NOT NULL DEFAULT '';
+ALTER TABLE "organizations" ADD COLUMN "address" text NOT NULL DEFAULT '';
+ALTER TABLE "organizations" ADD COLUMN "tin" text NOT NULL DEFAULT '';
+ALTER TABLE "organizations" ADD COLUMN "payment_details" text NOT NULL DEFAULT '';
+
+-- Any member could have written to the workspace's own row, a tenant
+-- included. Everybody in it reads it; its owner changes it.
+DROP POLICY IF EXISTS "organizations_isolation" ON "organizations";
+CREATE POLICY "organizations_read" ON "organizations" FOR SELECT TO altier_app
+  USING (altier_is_super_admin() OR id = altier_org());
+CREATE POLICY "organizations_change" ON "organizations" FOR UPDATE TO altier_app
+  USING (id = altier_org() AND altier_role() = 'owner')
+  WITH CHECK (id = altier_org() AND altier_role() = 'owner');
+
+-- ----------------------- repairs a tenant reports --------------------
+-- 0005 closed maintenance to tenants because a job named nobody. Now one
+-- can: a tenant sees and raises the jobs that carry their own record.
+ALTER TABLE "maintenance_requests" ADD COLUMN "client_id" text REFERENCES "clients"("id") ON DELETE SET NULL;
+CREATE INDEX "maintenance_client_idx" ON "maintenance_requests" ("client_id");
+DROP POLICY IF EXISTS "maintenance_requests_isolation" ON "maintenance_requests";
+CREATE POLICY "maintenance_requests_isolation" ON "maintenance_requests" FOR ALL TO altier_app
+  USING (altier_is_super_admin() OR (organization_id = altier_org()
+    AND altier_may_see_property(property_id) AND NOT altier_is_tenant()))
+  WITH CHECK (altier_is_super_admin() OR (organization_id = altier_org()
+    AND altier_may_see_property(property_id) AND NOT altier_is_tenant()));
+CREATE POLICY "maintenance_requests_tenant_read" ON "maintenance_requests" FOR SELECT TO altier_app
+  USING (organization_id = altier_org() AND altier_is_tenant()
+    AND client_id = altier_tenant_client());
+CREATE POLICY "maintenance_requests_tenant_report" ON "maintenance_requests" FOR INSERT TO altier_app
+  WITH CHECK (organization_id = altier_org() AND altier_is_tenant()
+    AND client_id = altier_tenant_client() AND altier_may_see_property(property_id)
+    AND status = 'reported' AND actual_cost IS NULL AND estimated_cost = 0);
+CREATE POLICY "maintenance_events_tenant_report" ON "maintenance_events" FOR INSERT TO altier_app
+  WITH CHECK (organization_id = altier_org() AND altier_is_tenant() AND position = 0
+    AND request_id IN (SELECT id FROM maintenance_requests));
+
+-- --------------------- what each person has read ---------------------
+-- Read by the workspace, so one person's row was another's to change.
+ALTER TABLE "notification_reads" ADD COLUMN "dismissed" boolean NOT NULL DEFAULT false;
+DROP POLICY IF EXISTS "notification_reads_isolation" ON "notification_reads";
+CREATE POLICY "notification_reads_isolation" ON "notification_reads" FOR ALL TO altier_app
+  USING (organization_id = altier_org() AND member_id = altier_member())
+  WITH CHECK (organization_id = altier_org() AND member_id = altier_member());
+
+-- ------------------- a tenant reads and never writes -----------------
+-- The routes already refuse; this is the same rule where it cannot be
+-- forgotten. Restrictive policies are ANDed with the ones above.
+CREATE POLICY "bookings_not_by_tenant_c" ON "bookings" AS RESTRICTIVE FOR INSERT TO altier_app
+  WITH CHECK (coalesce(NOT altier_is_tenant(), true));
+CREATE POLICY "bookings_not_by_tenant_u" ON "bookings" AS RESTRICTIVE FOR UPDATE TO altier_app
+  USING (coalesce(NOT altier_is_tenant(), true));
+CREATE POLICY "bookings_not_by_tenant_d" ON "bookings" AS RESTRICTIVE FOR DELETE TO altier_app
+  USING (coalesce(NOT altier_is_tenant(), true));
+CREATE POLICY "invoices_not_by_tenant_c" ON "invoices" AS RESTRICTIVE FOR INSERT TO altier_app
+  WITH CHECK (coalesce(NOT altier_is_tenant(), true));
+CREATE POLICY "invoices_not_by_tenant_u" ON "invoices" AS RESTRICTIVE FOR UPDATE TO altier_app
+  USING (coalesce(NOT altier_is_tenant(), true));
+CREATE POLICY "invoices_not_by_tenant_d" ON "invoices" AS RESTRICTIVE FOR DELETE TO altier_app
+  USING (coalesce(NOT altier_is_tenant(), true));
+CREATE POLICY "client_documents_not_by_tenant_c" ON "client_documents" AS RESTRICTIVE FOR INSERT TO altier_app
+  WITH CHECK (coalesce(NOT altier_is_tenant(), true));
+CREATE POLICY "client_documents_not_by_tenant_u" ON "client_documents" AS RESTRICTIVE FOR UPDATE TO altier_app
+  USING (coalesce(NOT altier_is_tenant(), true));
+CREATE POLICY "client_documents_not_by_tenant_d" ON "client_documents" AS RESTRICTIVE FOR DELETE TO altier_app
+  USING (coalesce(NOT altier_is_tenant(), true));
+
+-- ----------------------- the next number to use ----------------------
+-- Numbers are unique across a workspace, but a manager only sees the
+-- units assigned to them — so counting up from what they could see handed
+-- them a number somebody else had already used, and the save failed. This
+-- looks across the whole workspace, and holds a lock to the end of the
+-- transaction so two people saving at once get two numbers.
+CREATE OR REPLACE FUNCTION altier_next_number(series text) RETURNS integer
+  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+  org text := altier_org();
+  top bigint;
+BEGIN
+  IF org IS NULL OR altier_role() IS NULL THEN
+    RAISE EXCEPTION 'no workspace' USING ERRCODE = '42501';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtext((CASE WHEN series = 'invoice' THEN 'rent:' ELSE series || ':' END) || org));
+  IF series = 'invoice' THEN
+    SELECT max(substring(number from '^ALT-INV-(\d{1,8})$')::bigint) INTO top FROM invoices WHERE organization_id = org;
+    RETURN greatest(coalesce(top, 0), 5000) + 1;
+  ELSIF series = 'booking' THEN
+    SELECT max(substring(reference from '^ALT-(\d{1,8})$')::bigint) INTO top FROM bookings WHERE organization_id = org;
+    RETURN greatest(coalesce(top, 0), 4000) + 1;
+  ELSIF series = 'property' THEN
+    SELECT max(substring(code from '^ALT-(\d{1,8})$')::bigint) INTO top FROM properties WHERE organization_id = org;
+    RETURN coalesce(top, 0) + 1;
+  ELSIF series = 'maintenance' THEN
+    SELECT max(substring(reference from '(\d{1,8})$')::bigint) INTO top FROM maintenance_requests WHERE organization_id = org;
+    RETURN greatest(coalesce(top, 0), 3399) + 1;
+  ELSIF series IN ('RCT', 'RFD', 'ADJ') THEN
+    SELECT max(substring(number from '(\d{1,8})$')::bigint) INTO top FROM payments
+      WHERE organization_id = org AND number LIKE series || '-%';
+    RETURN coalesce(top, 0) + 1;
+  END IF;
+  RAISE EXCEPTION 'unknown series' USING ERRCODE = '22023';
+END $$;
+REVOKE ALL ON FUNCTION altier_next_number(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION altier_next_number(text) TO altier_app;
+
+-- ------------------- settings that never did anything ----------------
+-- Email, SMS, push, a digest and quiet hours were offered as switches
+-- with nothing behind them. The columns keep a default so a workspace can
+-- be created without naming them; nothing reads them any more.
+ALTER TABLE "reminder_settings"
+  ALTER COLUMN "channels" SET DEFAULT '{"inApp":true,"email":false,"sms":false,"push":false}'::jsonb,
+  ALTER COLUMN "quiet_hours_enabled" SET DEFAULT false,
+  ALTER COLUMN "quiet_hours_from" SET DEFAULT '21:00',
+  ALTER COLUMN "quiet_hours_to" SET DEFAULT '07:30',
+  ALTER COLUMN "digest" SET DEFAULT 'off';
+
+-- Whether an id is in use anywhere, asked by the server and never told to
+-- the caller: it picks a different one instead of refusing.
+CREATE OR REPLACE FUNCTION altier_id_taken(kind text, wanted text) RETURNS boolean
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT CASE kind
+    WHEN 'p' THEN EXISTS (SELECT 1 FROM properties WHERE id = wanted)
+    WHEN 'c' THEN EXISTS (SELECT 1 FROM clients WHERE id = wanted)
+    WHEN 'b' THEN EXISTS (SELECT 1 FROM bookings WHERE id = wanted)
+    ELSE false END
+$$;
+REVOKE ALL ON FUNCTION altier_id_taken(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION altier_id_taken(text, text) TO altier_app;
+    $mig_19_sql$;
+    INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at)
+    VALUES ('c7c41af3e2966b897ef4906e0cb1b5ef2150cec3096a1c543ae44719f2d1b69b', 1788419400000);
+    RAISE NOTICE 'applied: 0019_ledger_documents_expenses';
+  END IF;
+END $mig_19$;
+
+-- ---------------------------------------------------------------
+-- migration: 0020_tenant_invitations
+-- ---------------------------------------------------------------
+DO $mig_20$
+BEGIN
+  IF EXISTS (SELECT 1 FROM "drizzle"."__drizzle_migrations" WHERE hash = 'a089b3c79d4e50daa43933f8b74e34a43bfacef2e39d5a79c10eda875e055642') THEN
+    RAISE NOTICE 'already applied: 0020_tenant_invitations';
+  ELSE
+    EXECUTE $mig_20_sql$
+/* ------------------------------------------------------------------ *
+ * A tenant can be sent a link, like anybody else.
+ *
+ * Opening the portal meant making a new account at the tenant's address
+ * and telling them its password. An address that already had an account
+ * could go no further. An invitation is accepted by whoever owns the
+ * address, so it works either way, and nobody else learns the password.
+ *
+ * The invitation names the client it is for, and goes when they do.
+ * ------------------------------------------------------------------ */
+
+ALTER TABLE "invitations" ADD COLUMN "client_id" text REFERENCES "clients"("id") ON DELETE CASCADE;
+UPDATE "invitations" SET status = 'revoked' WHERE role = 'tenant' AND status = 'pending';
+ALTER TABLE "invitations" ADD CONSTRAINT "invitations_tenant_link"
+  CHECK ((role = 'tenant') = (client_id IS NOT NULL)) NOT VALID;
+CREATE UNIQUE INDEX "invitations_one_open_per_client" ON "invitations" ("client_id") WHERE status = 'pending';
+
+/* ------------------------------------------------------------------ *
+ * Closing a login must not close somebody's other work.
+ *
+ * Whether an account is used anywhere else was asked as the caller, who
+ * sees only their own workspace, so the answer was always no and the
+ * account was deleted. For a tenant who also runs a workspace of their
+ * own, that took their sign-in with it. The question is asked unscoped
+ * here, answers yes or no, and the table refuses the delete by itself.
+ * ------------------------------------------------------------------ */
+
+CREATE OR REPLACE FUNCTION altier_only_here(p_profile text) RETURNS boolean
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT NOT EXISTS (SELECT 1 FROM organization_members WHERE profile_id = p_profile AND organization_id IS DISTINCT FROM altier_org())
+     AND NOT EXISTS (SELECT 1 FROM identities WHERE profile_id = p_profile)
+     AND NOT EXISTS (SELECT 1 FROM profiles WHERE id = p_profile AND is_super_admin)
+$$;
+REVOKE ALL ON FUNCTION altier_only_here(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION altier_only_here(text) TO altier_app;
+CREATE POLICY "profiles_not_used_elsewhere" ON "profiles" AS RESTRICTIVE FOR DELETE TO altier_app
+  USING (altier_only_here(id));
+    $mig_20_sql$;
+    INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at)
+    VALUES ('a089b3c79d4e50daa43933f8b74e34a43bfacef2e39d5a79c10eda875e055642', 1788505800000);
+    RAISE NOTICE 'applied: 0020_tenant_invitations';
+  END IF;
+END $mig_20$;
+
+-- ---------------------------------------------------------------
+-- migration: 0021_ask_once
+-- ---------------------------------------------------------------
+DO $mig_21$
+BEGIN
+  IF EXISTS (SELECT 1 FROM "drizzle"."__drizzle_migrations" WHERE hash = '77d3edb189bf4a7e5ca0f74089b0d21edd3b785009060a47943e43bebd65794e') THEN
+    RAISE NOTICE 'already applied: 0021_ask_once';
+  ELSE
+    EXECUTE $mig_21_sql$
+-- Asks who is reading once per query, not once per row.
+--
+-- Every policy called altier_org(), altier_role() and the rest for each row
+-- it looked at, and altier_may_see_property() did several lookups more. On a
+-- workspace with a few hundred charges that was most of a page load. The
+-- rules are unchanged: a function call inside its own SELECT is worked out
+-- once and reused, and "may this person see this property" becomes "is it in
+-- the list of properties this person has".
+
+CREATE OR REPLACE FUNCTION altier_sees_all_properties() RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT coalesce(altier_is_super_admin() OR altier_role() IN ('owner', 'accountant'), false)
+$$;
+
+CREATE OR REPLACE FUNCTION altier_my_properties() RETURNS SETOF text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT mp.property_id FROM member_properties mp
+  WHERE (SELECT altier_role()) IN ('manager', 'staff') AND mp.member_id = (SELECT altier_member())
+  UNION
+  SELECT b.property_id FROM bookings b
+  WHERE (SELECT altier_role()) = 'tenant' AND b.client_id = (SELECT altier_tenant_client())
+$$;
+
+CREATE OR REPLACE FUNCTION altier_my_linked_clients() RETURNS SETOF text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT cp.client_id FROM client_properties cp
+  WHERE (SELECT altier_sees_all_properties()) OR cp.property_id IN (SELECT altier_my_properties())
+$$;
+
+GRANT EXECUTE ON FUNCTION altier_sees_all_properties(), altier_my_properties(), altier_my_linked_clients() TO altier_app;
+
+ALTER POLICY bookings_isolation ON bookings USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND CASE WHEN (SELECT altier_is_tenant()) THEN (client_id = (SELECT altier_tenant_client())) ELSE ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())) END)));
+
+ALTER POLICY bookings_not_by_tenant_d ON bookings USING (COALESCE((NOT (SELECT altier_is_tenant())), true));
+
+ALTER POLICY bookings_not_by_tenant_u ON bookings USING (COALESCE((NOT (SELECT altier_is_tenant())), true));
+
+ALTER POLICY client_documents_isolation ON client_documents USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (client_id IN (SELECT c.id FROM clients c)))));
+
+ALTER POLICY client_documents_not_by_tenant_d ON client_documents USING (COALESCE((NOT (SELECT altier_is_tenant())), true));
+
+ALTER POLICY client_documents_not_by_tenant_u ON client_documents USING (COALESCE((NOT (SELECT altier_is_tenant())), true));
+
+ALTER POLICY client_properties_read ON client_properties USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (client_id IN (SELECT c.id FROM clients c)) AND ((SELECT altier_is_tenant()) OR ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties()))))));
+
+ALTER POLICY client_properties_remove ON client_properties USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())) AND altier_client_in_org(client_id) AND ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())))));
+
+ALTER POLICY clients_change ON clients USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND CASE WHEN ((SELECT altier_role()) = ANY (ARRAY['owner'::text, 'accountant'::text])) THEN true WHEN ((SELECT altier_role()) = 'tenant'::text) THEN false ELSE ((id IN (SELECT b.client_id FROM bookings b WHERE ((SELECT altier_sees_all_properties()) OR b.property_id IN (SELECT altier_my_properties())))) OR id IN (SELECT altier_my_linked_clients())) END)));
+
+ALTER POLICY clients_read ON clients USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND CASE WHEN ((SELECT altier_role()) = ANY (ARRAY['owner'::text, 'accountant'::text])) THEN true WHEN ((SELECT altier_role()) = 'tenant'::text) THEN (id = (SELECT altier_tenant_client())) ELSE ((id IN (SELECT b.client_id FROM bookings b WHERE ((SELECT altier_sees_all_properties()) OR b.property_id IN (SELECT altier_my_properties())))) OR id IN (SELECT altier_my_linked_clients())) END)));
+
+ALTER POLICY clients_remove ON clients USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND CASE WHEN ((SELECT altier_role()) = ANY (ARRAY['owner'::text, 'accountant'::text])) THEN true WHEN ((SELECT altier_role()) = 'tenant'::text) THEN false ELSE ((id IN (SELECT b.client_id FROM bookings b WHERE ((SELECT altier_sees_all_properties()) OR b.property_id IN (SELECT altier_my_properties())))) OR id IN (SELECT altier_my_linked_clients())) END)));
+
+ALTER POLICY communications_isolation ON communications USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (client_id IN (SELECT c.id FROM clients c)))));
+
+ALTER POLICY document_files_read ON document_files USING (((organization_id = (SELECT altier_org())) AND ((property_document_id IN ( SELECT property_documents.id FROM property_documents)) OR (client_document_id IN ( SELECT client_documents.id FROM client_documents)))));
+
+ALTER POLICY document_files_remove ON document_files USING (((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())) AND ((property_document_id IN ( SELECT property_documents.id FROM property_documents)) OR (client_document_id IN ( SELECT client_documents.id FROM client_documents)))));
+
+ALTER POLICY expenses_isolation ON expenses USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())) AND ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())))));
+
+ALTER POLICY identities_isolation ON identities USING (((SELECT altier_is_super_admin()) OR (profile_id = (SELECT altier_profile()))));
+
+ALTER POLICY invitation_properties_isolation ON invitation_properties USING (((SELECT altier_is_super_admin()) OR (EXISTS ( SELECT 1 FROM invitations p WHERE ((p.id = invitation_properties.invitation_id) AND (p.organization_id = (SELECT altier_org())))))));
+
+ALTER POLICY invitations_isolation ON invitations USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())))));
+
+ALTER POLICY invoices_isolation ON invoices USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND CASE WHEN (SELECT altier_is_tenant()) THEN (client_id = (SELECT altier_tenant_client())) ELSE ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())) END)));
+
+ALTER POLICY invoices_not_by_tenant_d ON invoices USING (COALESCE((NOT (SELECT altier_is_tenant())), true));
+
+ALTER POLICY invoices_not_by_tenant_u ON invoices USING (COALESCE((NOT (SELECT altier_is_tenant())), true));
+
+ALTER POLICY maintenance_events_isolation ON maintenance_events USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())))));
+
+ALTER POLICY maintenance_requests_isolation ON maintenance_requests USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())) AND (NOT (SELECT altier_is_tenant())))));
+
+ALTER POLICY maintenance_requests_tenant_read ON maintenance_requests USING (((organization_id = (SELECT altier_org())) AND (SELECT altier_is_tenant()) AND (client_id = (SELECT altier_tenant_client()))));
+
+ALTER POLICY member_properties_isolation ON member_properties USING (((SELECT altier_is_super_admin()) OR ((NOT (SELECT altier_is_tenant())) AND (EXISTS ( SELECT 1 FROM organization_members p WHERE ((p.id = member_properties.member_id) AND (p.organization_id = (SELECT altier_org()))))) AND (EXISTS ( SELECT 1 FROM properties q WHERE ((q.id = member_properties.property_id) AND (q.organization_id = (SELECT altier_org()))))))));
+
+ALTER POLICY notification_reads_isolation ON notification_reads USING (((organization_id = (SELECT altier_org())) AND (member_id = (SELECT altier_member()))));
+
+ALTER POLICY occupancy_spells_isolation ON occupancy_spells USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())) AND (NOT (SELECT altier_is_tenant())))));
+
+ALTER POLICY organization_members_isolation ON organization_members USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((NOT (SELECT altier_is_tenant())) OR (profile_id = (SELECT altier_profile()))))));
+
+ALTER POLICY organizations_change ON organizations USING (((id = (SELECT altier_org())) AND ((SELECT altier_role()) = 'owner'::text)));
+
+ALTER POLICY organizations_read ON organizations USING (((SELECT altier_is_super_admin()) OR (id = (SELECT altier_org()))));
+
+ALTER POLICY payments_change ON payments USING (((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())) AND (invoice_id IN ( SELECT invoices.id FROM invoices))));
+
+ALTER POLICY payments_read ON payments USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (invoice_id IN ( SELECT invoices.id FROM invoices)))));
+
+ALTER POLICY profiles_isolation ON profiles USING (((SELECT altier_is_super_admin()) OR (id = (SELECT altier_profile())) OR (EXISTS ( SELECT 1 FROM organization_members om WHERE ((om.profile_id = profiles.id) AND (om.organization_id = (SELECT altier_org())))))));
+
+ALTER POLICY profiles_not_used_elsewhere ON profiles USING (altier_only_here(id));
+
+ALTER POLICY properties_change ON properties USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((SELECT altier_sees_all_properties()) OR id IN (SELECT altier_my_properties())))));
+
+ALTER POLICY properties_read ON properties USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((SELECT altier_sees_all_properties()) OR id IN (SELECT altier_my_properties())))));
+
+ALTER POLICY properties_remove ON properties USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((SELECT altier_sees_all_properties()) OR id IN (SELECT altier_my_properties())))));
+
+ALTER POLICY property_amenities_isolation ON property_amenities USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())))));
+
+ALTER POLICY property_documents_isolation ON property_documents USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())) AND (NOT (SELECT altier_is_tenant())))));
+
+ALTER POLICY property_maintenance_notes_isolation ON property_maintenance_notes USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND ((SELECT altier_sees_all_properties()) OR property_id IN (SELECT altier_my_properties())) AND (NOT (SELECT altier_is_tenant())))));
+
+ALTER POLICY reminder_settings_isolation ON reminder_settings USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())))));
+
+ALTER POLICY role_permissions_isolation ON role_permissions USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())))));
+
+ALTER POLICY sessions_isolation ON sessions USING (((SELECT altier_is_super_admin()) OR (profile_id = (SELECT altier_profile()))));
+
+ALTER POLICY subscriptions_isolation ON subscriptions USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())))));
+    $mig_21_sql$;
+    INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at)
+    VALUES ('77d3edb189bf4a7e5ca0f74089b0d21edd3b785009060a47943e43bebd65794e', 1788505900000);
+    RAISE NOTICE 'applied: 0021_ask_once';
+  END IF;
+END $mig_21$;
+
 -- Done. Redeploy so the app picks up the code that uses this schema.

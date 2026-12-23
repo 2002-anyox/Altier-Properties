@@ -14,7 +14,7 @@ import { useStore } from '../lib/store.js'
 import { can, roleLabel } from '../lib/rbac.js'
 import { mediumDate } from '../lib/format.js'
 import { itemVariants, listVariants } from '../lib/motion.js'
-import { workspace, type OpenInvitation, type SeatUsage } from '../lib/api.js'
+import { api, workspace, type OpenInvitation, type SeatUsage } from '../lib/api.js'
 import type { TeamMember } from '../lib/types.js'
 
 const STATUS_COPY: Record<SeatUsage['status'], { label: string; chip: string }> = {
@@ -34,8 +34,7 @@ const STATUS_COPY: Record<SeatUsage['status'], { label: string; chip: string }> 
  * whether an invitation goes out.
  */
 export default function Team() {
-  const { state, dispatch, toast } = useStore()
-  const live = state.source === 'database'
+  const { state, save, toast } = useStore()
   const mayManage = can(state.role, 'manage:team')
 
   const [seats, setSeats] = useState<SeatUsage | null>(null)
@@ -49,7 +48,7 @@ export default function Team() {
   const [removing, setRemoving] = useState<TeamMember | null>(null)
 
   const refresh = useCallback(() => {
-    if (!live || !mayManage) return
+    if (!mayManage) return
     workspace.read()
       .then((view) => {
         setSeats(view.seats)
@@ -58,7 +57,7 @@ export default function Team() {
         setLoadError(null)
       })
       .catch((error: Error) => setLoadError(error.message))
-  }, [live, mayManage])
+  }, [mayManage])
 
   useEffect(() => { refresh() }, [refresh])
 
@@ -96,18 +95,14 @@ export default function Team() {
         eyebrow="Workspace"
         title="Team & access"
         description={organisation
-          ? `Everyone who works in ${organisation}, what their role reaches, and how much of the plan is spoken for.`
-          : 'Everyone who works in this portfolio, what their role reaches, and how much of the plan is spoken for.'}
+          ? `Everyone who works in ${organisation} and what they can see.`
+          : 'Everyone who works here and what they can see.'}
         actions={mayManage && (
           <span className="flex gap-2">
             <Button variant="secondary" icon={<UserPlus size={15} />} onClick={() => { setEditing(undefined); setFormOpen(true) }}>
-              <span className="hidden sm:inline">Add directly</span>
+              Add directly
             </Button>
-            {live && (
-              <Button variant="primary" icon={<Mail size={15} />} onClick={() => setInviteOpen(true)}>
-                <span className="hidden sm:inline">Invite</span>
-              </Button>
-            )}
+            <Button variant="primary" icon={<Mail size={15} />} onClick={() => setInviteOpen(true)}>Invite</Button>
           </span>
         )}
       />
@@ -131,7 +126,7 @@ export default function Team() {
               <tr className="border-y border-line bg-surface-inset/50">
                 <th scope="col" className="px-5 py-2.5 font-medium sm:px-6">Name</th>
                 <th scope="col" className="px-4 py-2.5 font-medium">Role</th>
-                <th scope="col" className="px-4 py-2.5 font-medium">Reaches</th>
+                <th scope="col" className="px-4 py-2.5 font-medium">Can see</th>
                 <th scope="col" className="px-4 py-2.5 font-medium">Contact</th>
                 <th scope="col" className="px-4 py-2.5 font-medium">Since</th>
                 {mayManage && <th scope="col" className="px-5 py-2.5 text-right font-medium sm:px-6"><span className="sr-only">Actions</span></th>}
@@ -153,7 +148,7 @@ export default function Team() {
                     <Chip className="bg-gold-soft text-gold-ink">{roleLabel(member.role)}</Chip>
                   </td>
                   <td className="px-4 py-3 text-ink-secondary">
-                    <Reach member={member} total={state.properties.length} />
+                    <Reach member={member} properties={state.properties.length} />
                   </td>
                   <td className="px-4 py-3">
                     <span className="block text-ink-secondary">{member.email}</span>
@@ -183,12 +178,12 @@ export default function Team() {
         </div>
       </Card>
 
-      {live && mayManage && (
+      {mayManage && (
         <Card className="mt-5 overflow-hidden">
           <CardHeader
             title="Invited"
             subtitle={invitations.length
-              ? `${invitations.length} ${invitations.length === 1 ? 'person has' : 'people have'} been asked and not yet joined. Each holds a seat.`
+              ? `${invitations.length} ${invitations.length === 1 ? 'person has' : 'people have'} been asked and not yet joined. Each holds a seat until then.`
               : 'Nobody is waiting to accept.'}
           />
           {invitations.length === 0 ? (
@@ -196,11 +191,11 @@ export default function Team() {
               <EmptyState
                 icon={<Mail size={20} />}
                 title="No open invitations"
-                body="Invite somebody and the link appears here until they use it or you withdraw it."
+                body="People you invite are listed here until they join or you withdraw it."
               />
             </div>
           ) : (
-            <motion.ul variants={listVariants} initial="hidden" animate="show" className="mt-3 divide-y divide-[rgb(var(--c-border))]">
+            <motion.ul variants={listVariants} initial="initial" animate="animate" className="mt-3 divide-y divide-[rgb(var(--c-border))]">
               {invitations.map((invitation) => (
                 <motion.li
                   key={invitation.id}
@@ -234,9 +229,9 @@ export default function Team() {
             <Sparkles size={16} /> Every seat is taken
           </span>
           <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-ink-secondary">
-            {seats?.planLabel} covers {seats?.limit} {seats?.limit === 1 ? 'seat' : 'seats'}.
+            The {seats?.planLabel} plan covers {seats?.limit} {seats?.limit === 1 ? 'seat' : 'seats'}.
             To add somebody, withdraw an invitation nobody has accepted, remove a person
-            who has left, or move up a plan.
+            who has left, or ask Altier for a bigger plan.
           </p>
         </Card>
       )}
@@ -257,15 +252,14 @@ export default function Team() {
         title="Remove from this workspace"
         subject={blockers.length
           ? `${removing?.name} still has work assigned to them, so they cannot be removed yet.`
-          : `${removing?.name} loses access here immediately and the seat comes back. Their `
-            + 'Altier account is untouched — it may be their seat in somebody else\'s workspace.'}
+          : `${removing?.name} loses access here straight away and their seat is free. If they use Altier anywhere else, that keeps working.`}
         blockers={blockers}
         confirmLabel="Remove"
-        onConfirm={() => {
-          if (!removing) return
-          dispatch({ type: 'delete-member', id: removing.id })
-          setRemoving(null)
-          window.setTimeout(refresh, 500)
+        onConfirm={async () => {
+          if (!removing) return false
+          const ok = await save(() => api.deleteMember(removing.id), { title: `${removing.name} removed` })
+          if (ok) refresh()
+          return ok
         }}
       />
     </>
@@ -273,15 +267,15 @@ export default function Team() {
 }
 
 /** What one person's role and assignments actually let them open. */
-function Reach({ member, total }: { member: TeamMember; total: number }) {
+function Reach({ member, properties: total }: { member: TeamMember; properties: number }) {
   if (member.role === 'owner' || member.role === 'accountant') {
-    return <span className="inline-flex items-center gap-1.5"><ShieldCheck size={13} className="text-gold-text" /> The whole portfolio</span>
+    return <span className="inline-flex items-center gap-1.5"><ShieldCheck size={13} className="text-gold-text" /> Every property</span>
   }
   const n = member.propertyIds?.length ?? 0
   if (n === 0) {
     return <span className="text-status-critical-ink">Nothing assigned yet</span>
   }
-  return <span className="tnum">{n} of {total} properties</span>
+  return <span className="tnum">{n} of {total} {total === 1 ? 'property' : 'properties'}</span>
 }
 
 /** The subscription, said in the terms an owner would use. */
@@ -294,7 +288,7 @@ function PlanCard({ seats }: { seats: SeatUsage }) {
     <Card className="card-pad">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-gold-text">Subscription</p>
+          <p className="text-[12.5px] font-medium text-ink-secondary">Your plan</p>
           <h2 className="mt-1.5 flex items-center gap-2.5 font-display text-[21px] font-semibold text-ink">
             {seats.planLabel}
             <Chip className={status.chip}>{status.label}</Chip>
@@ -343,8 +337,8 @@ function PlanCard({ seats }: { seats: SeatUsage }) {
 
       {seats.status === 'past_due' && (
         <p className="mt-5 rounded-xl border border-[rgb(var(--c-status-critical)/0.3)] bg-status-critical-soft px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-secondary">
-          There is an unpaid invoice on this workspace. Everything here keeps working,
-          but nobody new can be added until it is settled.
+          This workspace's subscription is overdue. You can read everything, but
+          nothing can be changed until it is settled.
         </p>
       )}
     </Card>
@@ -354,7 +348,7 @@ function PlanCard({ seats }: { seats: SeatUsage }) {
 function Figure({ label, value, note }: { label: string; value: string; note: string }) {
   return (
     <div className={cx('rounded-2xl border border-line bg-surface-inset/40 px-4 py-3.5')}>
-      <dt className="text-[11.5px] font-medium uppercase tracking-[0.08em] text-ink-muted">{label}</dt>
+      <dt className="text-[12px] font-medium text-ink-muted">{label}</dt>
       <dd className="tnum mt-1 font-display text-[19px] font-semibold text-ink">{value}</dd>
       <p className="mt-0.5 text-[11.5px] leading-snug text-ink-muted">{note}</p>
     </div>

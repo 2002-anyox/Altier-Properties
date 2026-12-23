@@ -172,7 +172,7 @@ export function DashboardPreview({ compact = false }: { compact?: boolean }) {
             ))}
           </ul>
           <div className="mt-3 border-t border-line pt-2.5">
-            <p className="text-[10.5px] text-ink-muted">Reminders send themselves</p>
+            <p className="text-[10.5px] text-ink-muted">Reminders are written for you</p>
           </div>
         </div>
       </div>
@@ -250,7 +250,7 @@ export function ClientPreview() {
       </div>
 
       <dl className="mt-3.5 grid grid-cols-2 gap-2.5">
-        {[['Monthly rent', '2,500,000'], ['Paid through', '30 Nov'], ['Deposit held', '5,000,000'], ['Notice', '60 days']].map(([k, v]) => (
+        {[['Monthly rent', '2,500,000'], ['Paid through', '30 Nov'], ['Deposit held', '2,500,000'], ['Notice', '60 days']].map(([k, v]) => (
           <div key={k} className="rounded-xl border border-line bg-surface px-3 py-2">
             <dt className="text-[10px] uppercase tracking-[0.09em] text-ink-muted">{k}</dt>
             <dd className="tnum mt-1 text-[12.5px] font-semibold text-ink">{v}</dd>
@@ -261,7 +261,7 @@ export function ClientPreview() {
       <p className="mt-3.5 mb-2 text-[11px] font-semibold text-ink">Recent charges</p>
       <ul className="space-y-1.5">
         {[['Advance · 3 months', '7,500,000', 'good', 'Paid'],
-          ['Refundable deposit', '5,000,000', 'good', 'Paid'],
+          ['Refundable deposit', '2,500,000', 'good', 'Paid'],
           ['December rent', '2,500,000', 'gold', 'Due']].map(([what, amount, tone, status]) => (
           <li key={what} className="flex items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2">
             <span className="min-w-0 truncate text-[11.5px] text-ink-secondary">{what}</span>
@@ -366,7 +366,7 @@ export function TeamPreview() {
         </table>
       </div>
       <p className="mt-3 text-[10.5px] text-ink-muted">
-        Tick a box and the database changes with it. The server refuses what the row says it should.
+        Tick a box to change what a role can do.
       </p>
     </div>
   )

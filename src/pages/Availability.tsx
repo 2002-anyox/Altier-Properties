@@ -7,7 +7,7 @@ import {
 import { PageHeader } from '../components/layout/PageHeader.js'
 import {
   Button, Card, CardHeader, Chip, EmptyState, IconButton, PROPERTY_STATUS_META, SearchInput,
-  SegmentedControl, Select, StatusChip, cx,
+  SegmentedControl, Select, StatusChip, cx, usePages,
 } from '../components/ui'
 import { useStore } from '../lib/store.js'
 import { TODAY, addDays, daysBetween, iso } from '../lib/dates.js'
@@ -55,16 +55,16 @@ export default function Availability() {
       <PageHeader
         eyebrow="Overview"
         title="Availability"
-        description="One timeline for the whole portfolio. Leases and open-ended rentals run as continuous bars, short stays as blocks. Whatever the letting model, it is the same grid."
+        description="What is let, what is reserved, and when each home comes free."
         actions={
           <SegmentedControl<View>
             ariaLabel="Change availability view"
             value={view}
             onChange={setView}
             options={[
-              { value: 'timeline', label: <span className="inline-flex items-center gap-1.5"><Rows3 size={14} /><span className="hidden sm:inline">Timeline</span></span> },
-              { value: 'month', label: <span className="inline-flex items-center gap-1.5"><CalendarDays size={14} /><span className="hidden sm:inline">Month</span></span> },
-              { value: 'list', label: <span className="inline-flex items-center gap-1.5"><LayoutList size={14} /><span className="hidden sm:inline">List</span></span> },
+              { value: 'timeline', label: <span className="inline-flex items-center gap-1.5"><Rows3 size={14} /><span className="sr-only sm:not-sr-only">Timeline</span></span> },
+              { value: 'month', label: <span className="inline-flex items-center gap-1.5"><CalendarDays size={14} /><span className="sr-only sm:not-sr-only">Month</span></span> },
+              { value: 'list', label: <span className="inline-flex items-center gap-1.5"><LayoutList size={14} /><span className="sr-only sm:not-sr-only">List</span></span> },
             ]}
           />
         }
@@ -74,7 +74,7 @@ export default function Availability() {
         <motion.div variants={itemVariants}><Tile label="Available now" value={availableNow.length} tone="good" hint="ready to let" /></motion.div>
         <motion.div variants={itemVariants}><Tile label="Occupied" value={state.properties.filter((p) => p.status === 'occupied').length} tone="info" hint="currently let" /></motion.div>
         <motion.div variants={itemVariants}><Tile label="Reserved" value={state.properties.filter((p) => p.status === 'reserved').length} tone="gold" hint="awaiting move-in" /></motion.div>
-        <motion.div variants={itemVariants}><Tile label="Freeing up in 60 days" value={freeingUp.length} tone="default" hint="plan re-marketing" /></motion.div>
+        <motion.div variants={itemVariants}><Tile label="Freeing up in 60 days" value={freeingUp.length} tone="default" hint="agreements ending" /></motion.div>
       </motion.div>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -96,8 +96,8 @@ export default function Availability() {
       </div>
 
       {view === 'timeline' && <Timeline properties={properties} bookings={state.bookings} days={days} />}
-      {view === 'month' && <MonthView properties={state.properties} bookings={state.bookings} />}
-      {view === 'list' && <ListView properties={properties} freeingUp={freeingUp} />}
+      {view === 'month' && <MonthView properties={properties} bookings={state.bookings} />}
+      {view === 'list' && <ListView properties={properties} freeingUp={freeingUp.filter((f) => properties.includes(f.property))} />}
     </>
   )
 }
@@ -115,12 +115,23 @@ function Tile({ label, value, hint, tone }: { label: string; value: number; hint
 }
 
 function Timeline({ properties, bookings, days }: { properties: Property[]; bookings: Booking[]; days: Array<{ iso: string; date: Date; isToday: boolean; weekend: boolean }> }) {
-  const [hovered, setHovered] = useState<string | null>(null)
   const colWidth = 34
   const gridWidth = days.length * colWidth
 
+  const page = usePages(properties)
+  const byHome = useMemo(() => {
+    const map = new Map<string, Booking[]>()
+    const last = days[days.length - 1]!.iso
+    for (const b of bookings) {
+      if (b.status === 'cancelled' || b.start > last || endOf(b) < days[0]!.iso) continue
+      const held = map.get(b.propertyId)
+      if (held) held.push(b); else map.set(b.propertyId, [b])
+    }
+    return map
+  }, [bookings, days])
+
   if (properties.length === 0) {
-    return <Card><EmptyState icon={<CalendarRange size={22} />} title="No properties match" body="Adjust the search or letting-model filter to bring properties back into the timeline." /></Card>
+    return <Card><EmptyState icon={<CalendarRange size={22} />} title="No properties here" body="Add a property, or clear the search and filter." /></Card>
   }
 
   return (
@@ -150,8 +161,8 @@ function Timeline({ properties, bookings, days }: { properties: Property[]; book
 
           {/* rows */}
           <div className="relative">
-            {properties.map((p) => {
-              const rows = bookings.filter((b) => b.propertyId === p.id && b.status !== 'cancelled' && b.start <= days[days.length - 1].iso && endOf(b) >= days[0].iso)
+            {page.rows.map((p) => {
+              const rows = byHome.get(p.id) ?? []
               return (
                 <div key={p.id} className="flex border-b border-line last:border-b-0">
                   <div className="sticky left-0 z-10 flex w-[232px] shrink-0 items-center gap-2.5 border-r border-line bg-surface-card px-4 py-2.5">
@@ -194,8 +205,6 @@ function Timeline({ properties, bookings, days }: { properties: Property[]; book
                                   ? 'bg-gold text-white dark:text-navy-950'
                                   : 'bg-navy-900 text-white dark:bg-navy-700',
                           )}
-                          onMouseEnter={() => setHovered(b.id)}
-                          onMouseLeave={() => setHovered(null)}
                           title={`${b.reference} · ${shortDate(b.start)} – ${openEnded ? 'open-ended' : shortDate(b.end ?? b.start)}`}
                         >
                           <span className="truncate">{isShort ? 'Stay' : openEnded ? 'Rental' : 'Lease'} · {b.reference}</span>
@@ -210,6 +219,7 @@ function Timeline({ properties, bookings, days }: { properties: Property[]; book
         </div>
       </div>
 
+      {page.more}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line px-5 py-3">
         <Legend className="bg-navy-900 dark:bg-navy-700" label="Fixed-term lease" />
         <Legend className="bg-gold rounded-r-none" label="Open-ended rental (runs until notice)" />
@@ -230,7 +240,11 @@ function Legend({ className, label }: { className: string; label: string }) {
   )
 }
 
-function MonthView({ properties, bookings }: { properties: Property[]; bookings: Booking[] }) {
+function MonthView({ properties, bookings: all }: { properties: Property[]; bookings: Booking[] }) {
+  const bookings = useMemo(() => {
+    const shown = new Set(properties.map((p) => p.id))
+    return all.filter((b) => shown.has(b.propertyId) && b.status !== 'cancelled')
+  }, [all, properties])
   const [anchor, setAnchor] = useState(() => new Date(TODAY.getFullYear(), TODAY.getMonth(), 1))
   const grid = useMemo(() => buildMonthGrid(anchor), [anchor])
   const [selected, setSelected] = useState<string | null>(iso(TODAY))
@@ -238,9 +252,9 @@ function MonthView({ properties, bookings }: { properties: Property[]; bookings:
   const byDay = useMemo(() => {
     const map = new Map<string, { in: Booking[]; out: Booking[]; occupied: number }>()
     grid.forEach((g) => {
-      const ins = bookings.filter((b) => b.status !== 'cancelled' && b.start === g.date)
-      const outs = bookings.filter((b) => b.status !== 'cancelled' && b.end !== null && b.end === g.date)
-      const occupied = bookings.filter((b) => b.status !== 'cancelled' && b.start <= g.date && endOf(b) > g.date).length
+      const ins = bookings.filter((b) => b.start === g.date)
+      const outs = bookings.filter((b) => b.end !== null && b.end === g.date)
+      const occupied = bookings.filter((b) => b.start <= g.date && endOf(b) > g.date).length
       map.set(g.date, { in: ins, out: outs, occupied })
     })
     return map
@@ -305,11 +319,11 @@ function MonthView({ properties, bookings }: { properties: Property[]; bookings:
       <Card className="flex flex-col">
         <CardHeader
           title={selected ? mediumDate(selected) : 'Select a day'}
-          subtitle={selectedData ? `${selectedData.occupied} properties occupied` : undefined}
+          subtitle={selectedData ? `${selectedData.occupied} ${selectedData.occupied === 1 ? 'property' : 'properties'} let` : undefined}
         />
         <div className="mt-3 flex-1">
           {!selectedData || (selectedData.in.length === 0 && selectedData.out.length === 0) ? (
-            <EmptyState icon={<CalendarDays size={20} />} title="No movements" body="No arrivals or departures are scheduled on this date. Occupied properties continue as normal." />
+            <EmptyState icon={<CalendarDays size={20} />} title="No movements" body="Nobody is due to arrive or leave on this day." />
           ) : (
             <ul className="divide-y divide-[rgb(var(--c-border))]">
               {selectedData.in.map((b) => <MovementRow key={`in-${b.id}`} booking={b} kind="in" properties={properties} />)}
@@ -336,7 +350,7 @@ function MovementRow({ booking, kind, properties }: { booking: Booking; kind: 'i
         <span className="block truncate text-[11.5px] text-ink-muted">{p?.name}</span>
       </span>
       <span className="shrink-0 text-right text-[11.5px] text-ink-muted">
-        {kind === 'in' ? `Arrives ${booking.checkIn}` : `Departs ${booking.checkOut}`}
+        {kind === 'in' ? 'Arrives' : 'Leaves'}{booking.mode === 'short_stay' && (kind === 'in' ? booking.checkIn : booking.checkOut) ? ` ${kind === 'in' ? booking.checkIn : booking.checkOut}` : ''}
       </span>
     </li>
   )
@@ -344,19 +358,19 @@ function MovementRow({ booking, kind, properties }: { booking: Booking; kind: 'i
 
 function ListView({ properties, freeingUp }: { properties: Property[]; freeingUp: Array<{ property: Property; inDays: number }> }) {
   const groups = [
-    { key: 'available', title: 'Free now', body: 'Marketed and ready to let today.' },
-    { key: 'reserved', title: 'Reserved', body: 'Agreement signed, move-in pending.' },
+    { key: 'available', title: 'Free now', body: 'Ready to let today.' },
+    { key: 'reserved', title: 'Reserved', body: 'Agreed, and waiting for the move-in.' },
     { key: 'occupied', title: 'Occupied', body: 'Currently let on a lease or stay.' },
     { key: 'maintenance', title: 'Under maintenance', body: 'Off the market while work completes.' },
-    { key: 'inactive', title: 'Inactive', body: 'Excluded from availability entirely.' },
+    { key: 'inactive', title: 'Inactive', body: 'Not being let.' },
   ] as const
 
   return (
     <div className="grid gap-4">
       <Card>
-        <CardHeader title="Becoming available" subtitle="Properties freeing up in the next 60 days. Start re-marketing before the gap opens." />
+        <CardHeader title="Becoming available" subtitle="In the next 60 days." />
         {freeingUp.length === 0 ? (
-          <EmptyState icon={<CalendarRange size={20} />} title="Nothing frees up soon" body="Every committed property runs beyond the next 60 days." />
+          <EmptyState icon={<CalendarRange size={20} />} title="Nothing frees up soon" body="No agreement ends in the next 60 days." />
         ) : (
           <ul className="mt-3 divide-y divide-[rgb(var(--c-border))]">
             {freeingUp.map(({ property, inDays }) => (

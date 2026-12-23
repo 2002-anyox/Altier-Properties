@@ -182,6 +182,7 @@
     --c-text-muted: 154 166 181;   /* #9AA6B5  7.4:1 on the rail */
     --c-status-good-ink: 123 216 143;
     --c-status-critical-ink: 240 169 169;
+    --c-status-critical-soft: 58 29 29;
   }
 
   /*
@@ -201,6 +202,7 @@
     --c-text-muted: 94 104 117;    /* #5E6875 */
     --c-status-good-ink: 10 110 36;
     --c-status-critical-ink: 181 43 43;
+    --c-status-critical-soft: 247 222 222;
   }
 
   :root[data-theme='dark'] .on-dark .on-light {
@@ -208,6 +210,7 @@
     --c-text-muted: 137 148 162;
     --c-status-good-ink: 95 217 122;
     --c-status-critical-ink: 240 138 138;
+    --c-status-critical-soft: 58 29 29;
   }
 
   ::-webkit-scrollbar { width: 10px; height: 10px; }
@@ -266,13 +269,15 @@
     @apply animate-shimmer rounded-md;
   }
 
+  /* relative, or a visually hidden label inside is measured from the page
+     and widens it. */
   .scroll-x {
-    @apply overflow-x-auto;
+    @apply relative overflow-x-auto;
     scrollbar-width: thin;
   }
 
   .scroll-y {
-    @apply overflow-y-auto;
+    @apply relative overflow-y-auto;
     scrollbar-width: thin;
   }
 

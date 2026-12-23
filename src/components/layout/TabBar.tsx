@@ -20,6 +20,7 @@ import { NavLink } from 'react-router-dom'
 import { MoreHorizontal } from 'lucide-react'
 import clsx from 'clsx'
 import { NAV, type NavItem } from './nav.js'
+import { receivable } from '../../lib/derive.js'
 import { can } from '../../lib/rbac.js'
 import { useStore } from '../../lib/store.js'
 import { t } from '../../lib/strings.js'
@@ -34,7 +35,7 @@ export function TabBar({ onOpenNav }: { onOpenNav: () => void }) {
 
   const counts = {
     notifications: state.notifications.filter((n) => !n.read).length,
-    overdue: state.invoices.filter((i) => i.status === 'overdue' || i.status === 'partial').length,
+    overdue: state.invoices.filter((i) => i.status === 'overdue' && receivable(i)).length,
     maintenance: state.maintenance.filter(
       (m) => m.status !== 'completed' && (m.priority === 'urgent' || m.priority === 'high')).length,
   }

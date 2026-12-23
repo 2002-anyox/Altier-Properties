@@ -1,7 +1,7 @@
 import { TODAY, addDays, daysBetween, iso } from './dates.js'
 import { presentation } from './money.js'
 import type {
-  Booking, ChargeType, Client, Invoice, InvoiceStatus, MaintenanceRequest, Property, PropertyStatus,
+  Booking, ChargeType, Client, Expense, Invoice, InvoiceStatus, MaintenanceRequest, PaymentEntry, Property, PropertyStatus,
 } from './types.js'
 
 /**
@@ -39,10 +39,9 @@ export const chargeSign = (type: ChargeType) => (type === 'credit_note' ? -1 : 1
  * clients still have to pay — "2 overdue, minus 600,000" is not a debt
  * anybody is chasing.
  */
-const receivable = (i: Invoice) => i.type !== 'credit_note'
+export const receivable = (i: Pick<Invoice, 'type'>) => i.type !== 'credit_note'
 
-/**
- * Where a charge stands on a given day.
+/* Where a charge stands on a given day: invoiceStatusOn, below.
  *
  * Overdue is a fact about the calendar, not about the charge, so it is
  * worked out rather than stored. It used to be stored: a charge was
@@ -71,14 +70,21 @@ const receivable = (i: Invoice) => i.type !== 'credit_note'
 export function propertyStatusOn(
   stored: PropertyStatus,
   storedAvailableFrom: string | null,
-  agreements: Array<Pick<Booking, 'status' | 'arrivedOn' | 'departedOn' | 'end'>>,
+  agreements: Array<Pick<Booking, 'status' | 'arrivedOn' | 'departedOn' | 'end'> & { leavingOn?: string | null }>,
   today: string,
 ): { status: PropertyStatus; availableFrom: string | null } {
   if (stored === 'maintenance' || stored === 'inactive') {
     return { status: stored, availableFrom: storedAvailableFrom }
   }
   const live = agreements.filter((b) => b.status !== 'cancelled' && !b.departedOn)
-  if (live.some((b) => b.arrivedOn)) return { status: 'occupied', availableFrom: null }
+  const resident = live.find((b) => b.arrivedOn)
+  if (resident) {
+    /* When it frees up: the day they gave notice for, or the end of the
+       term — unless somebody else is already booked in behind them. */
+    const leaves = resident.leavingOn ?? resident.end
+    const next = live.some((b) => b !== resident && !b.arrivedOn && (!b.end || b.end > today))
+    return { status: 'occupied', availableFrom: leaves && leaves >= today && !next ? leaves : null }
+  }
   if (live.some((b) => !b.end || b.end > today)) return { status: 'reserved', availableFrom: null }
   /* Free: since whoever last left, or since the date on record if that is
      already past. A date in the future here belonged to an agreement that
@@ -100,11 +106,104 @@ export function invoiceStatusOn(
   return 'pending'
 }
 
-const sumBy = (invoices: Invoice[], cls: ChargeClass) =>
-  invoices.filter((i) => chargeClass(i.type) === cls)
+/* ------------------------- money that moved ------------------------ */
+
+/**
+ * The payments standing on a charge, voided ones left out.
+ *
+ * A charge that says it was paid but lists no payment is read as one
+ * payment of that amount, so a figure can never vanish because the detail
+ * behind it is missing.
+ */
+export function entriesOf(inv: Invoice): PaymentEntry[] {
+  if (inv.payments?.length) return inv.payments.filter((p) => !p.voided)
+  if (inv.paidAmount > 0 && inv.paidOn) {
+    return [{
+      id: `${inv.id}-paid`, kind: 'payment', number: '', amount: inv.paidAmount,
+      method: inv.method ?? 'bank_transfer', provider: '', reference: '', note: '',
+      paidOn: inv.paidOn, recordedBy: '', voided: null,
+    }]
+  }
+  return []
+}
+
+/**
+ * Income received between two days: `from` included, `to` not.
+ *
+ * Deposits are left out because they are the tenant's money. Refunds on a
+ * credit note count against it. A charge settled out of a deposit counts
+ * from the day it was taken, which is when it stopped being the tenant's.
+ * Each payment lands on its own date, so a charge paid in two halves is
+ * two amounts in two months.
+ */
+export function cashBetween(invoices: Invoice[], from: string, to: string) {
+  let total = 0
+  for (const inv of invoices) {
+    if (chargeClass(inv.type) === 'deposit') continue
+    for (const p of entriesOf(inv)) {
+      if (p.paidOn >= from && p.paidOn < to) total += chargeSign(inv.type) * p.amount
+    }
+  }
+  return total
+}
+
+/** What is owed on a charge: positive by the client, negative to them. */
+export const balanceOf = (i: Pick<Invoice, 'type' | 'amount' | 'paidAmount'>) =>
+  chargeSign(i.type) * (i.amount - i.paidAmount)
+
+/** Income actually received on a set of charges, net of anything returned. */
+export const receivedOn = (invoices: Invoice[]) =>
+  invoices.filter((i) => i.type !== 'deposit')
     .reduce((a, i) => a + chargeSign(i.type) * i.paidAmount, 0)
 
-const monthKeyOf = (isoDate: string) => isoDate.slice(0, 7)
+/** What a set of charges still owes, deposits included, credits taken off. */
+export const outstandingOn = (invoices: Invoice[]) =>
+  invoices.reduce((a, i) => a + balanceOf(i), 0)
+
+export interface DepositPosition {
+  /** Paid in as a deposit. */
+  taken: number
+  /** Handed back. */
+  refunded: number
+  /** Kept, and put against a charge. */
+  deducted: number
+  /** Still held, and still the tenant's. */
+  held: number
+}
+
+/**
+ * Where the deposits on a set of charges stand.
+ *
+ * A deposit is a debt to the tenant from the day it is paid until it is
+ * handed back or spent on something they owe, so what is held is worked
+ * out from the movements rather than from what the agreement asked for.
+ */
+export function depositPosition(invoices: Invoice[]): DepositPosition {
+  let taken = 0; let refunded = 0; let deducted = 0
+  for (const inv of invoices) {
+    for (const p of entriesOf(inv)) {
+      if (inv.type === 'deposit') {
+        if (p.kind === 'refund') refunded += p.amount
+        else taken += p.amount
+      } else if (p.method === 'deposit') deducted += p.amount
+    }
+  }
+  return { taken, refunded, deducted, held: taken - refunded - deducted }
+}
+
+/**
+ * What a credit note can actually send back: no more than was collected
+ * on the agreement and has not been returned already.
+ */
+export function refundableOn(note: Invoice, invoices: Invoice[]) {
+  const same = invoices.filter((i) => (note.bookingId ? i.bookingId === note.bookingId : i.clientId === note.clientId))
+  let held = 0
+  for (const i of same) {
+    if (i.type === 'deposit') continue
+    for (const p of entriesOf(i)) if (p.method !== 'credit') held += chargeSign(i.type) * p.amount
+  }
+  return Math.max(0, Math.min(note.amount - note.paidAmount, held))
+}
 
 const shiftMonthKey = (key: string, months: number) => {
   const [y, m] = key.split('-').map(Number)
@@ -160,19 +259,23 @@ export function earnedInMonth(invoices: Invoice[], key: string) {
 }
 
 /**
- * The part of a payment that buys time beyond the month the money arrived
- * in — a quarterly advance's later months, or the nights of a stay that
- * run into next month.
+ * The part of what was paid that buys time beyond the month the money
+ * arrived in — a quarterly advance's later months, or the nights of a
+ * stay that run into next month. Name a month to count only the payments
+ * that arrived in it.
  */
-export function deferredPortion(inv: Invoice) {
-  if (!inv.paidOn || inv.paidAmount <= 0) return 0
+export function deferredPortion(inv: Invoice, month?: string) {
   /* A deposit is never revenue, so it can never be deferred revenue. */
-  if (chargeClass(inv.type) === 'deposit') return 0
+  if (inv.paidAmount <= 0 || chargeClass(inv.type) === 'deposit') return 0
   const span = spanDays(inv)
   if (span <= 0) return 0
-  const nextMonth = firstOfMonth(shiftMonthKey(inv.paidOn.slice(0, 7), 1))
-  const beyond = overlapDays(inv.earnsFrom, inv.earnsTo, nextMonth, '2999-12-31')
-  return chargeSign(inv.type) * inv.paidAmount * (beyond / span)
+  let total = 0
+  for (const p of entriesOf(inv)) {
+    if (month && p.paidOn.slice(0, 7) !== month) continue
+    const nextMonth = firstOfMonth(shiftMonthKey(p.paidOn.slice(0, 7), 1))
+    total += p.amount * (overlapDays(inv.earnsFrom, inv.earnsTo, nextMonth, '2999-12-31') / span)
+  }
+  return chargeSign(inv.type) * total
 }
 
 /** An open-ended rental has no end date; for range maths treat it as running
@@ -205,8 +308,8 @@ export interface Kpis {
   /** Of this month's cash, the part buying months still to come. */
   advanceCollected: number
   advanceDelta: number | null
-  /** Refundable money taken in this month and held on the tenant's behalf. */
-  depositsCollected: number
+  /** Deposits held right now. The tenants' money, not income. */
+  depositsHeld: number
   upcomingAmount: number
   upcomingCount: number
   overdueAmount: number
@@ -217,12 +320,6 @@ export interface Kpis {
   urgentMaintenance: number
   maintenanceSpend: number
   avgNightlyRate: number
-  portfolioValue: number
-}
-
-const inMonth = (d: string, offset = 0) => {
-  const ref = new Date(TODAY.getFullYear(), TODAY.getMonth() + offset, 1)
-  return d.slice(0, 7) === iso(ref).slice(0, 7)
 }
 
 export function computeKpis(
@@ -230,9 +327,10 @@ export function computeKpis(
   invoices: Invoice[],
   clients: Client[],
   maintenance: MaintenanceRequest[],
-  bookings: Booking[],
 ): Kpis {
-  const byStatus = (s: PropertyStatus) => properties.filter((p) => p.status === s).length
+  const count = new Map<PropertyStatus, number>()
+  for (const p of properties) count.set(p.status, (count.get(p.status) ?? 0) + 1)
+  const byStatus = (s: PropertyStatus) => count.get(s) ?? 0
   const occupied = byStatus('occupied')
   const vacant = byStatus('available')
   const reserved = byStatus('reserved')
@@ -243,7 +341,7 @@ export function computeKpis(
   /* Null rather than zero when last month was nothing: "+0.0% vs last
      month" on a portfolio's first month is a number that reads as a real
      comparison and is not one. */
-  const delta = (now: number, before: number) => (before ? ((now - before) / before) * 100 : null)
+  const delta = (now: number, before: number) => (before ? ((now - before) / Math.abs(before)) * 100 : null)
 
   /* Earned is a whole-month figure on both sides, so it compares directly.
      Cash is compared like-for-like against the same days of last month. */
@@ -252,32 +350,25 @@ export function computeKpis(
   const recurringRevenue = earnedInMonth(invoices, thisKey)
   const lastRecurring = earnedInMonth(invoices, lastKey)
 
-  const dayOfMonth = TODAY.getDate()
-  const paidThisMonth = invoices.filter((i) => i.paidOn && inMonth(i.paidOn))
-  const paidLastMonth = invoices.filter(
-    (i) => i.paidOn && inMonth(i.paidOn, -1) && Number(i.paidOn.slice(8, 10)) <= dayOfMonth,
-  )
-  const cashOf = (rows: Invoice[]) =>
-    rows.filter((i) => chargeClass(i.type) !== 'deposit')
-      .reduce((a, i) => a + chargeSign(i.type) * i.paidAmount, 0)
-  const deferredOf = (rows: Invoice[]) => rows.reduce((a, i) => a + deferredPortion(i), 0)
-
-  const depositsCollected = sumBy(paidThisMonth, 'deposit')
-  const advanceCollected = deferredOf(paidThisMonth)
-  const monthlyRevenue = cashOf(paidThisMonth)
-  const lastRevenue = cashOf(paidLastMonth)
-  const lastAdvance = deferredOf(paidLastMonth)
+  const monthlyRevenue = cashBetween(invoices, firstOfMonth(thisKey), firstOfMonth(shiftMonthKey(thisKey, 1)))
+  const lastStart = firstOfMonth(lastKey)
+  const sameDayLastMonth = iso(addDays(lastStart, TODAY.getDate()))
+  const lastMonthEnd = firstOfMonth(thisKey)
+  const lastRevenue = cashBetween(invoices, lastStart, sameDayLastMonth < lastMonthEnd ? sameDayLastMonth : lastMonthEnd)
+  const advanceCollected = invoices.reduce((a, i) => a + deferredPortion(i, thisKey), 0)
+  const lastAdvance = invoices.reduce((a, i) => a + deferredPortion(i, lastKey), 0)
 
   const today = iso(TODAY)
+  const horizon = iso(addDays(TODAY, 30))
   const upcoming = invoices.filter(
-    (i) => receivable(i) && (i.status === 'upcoming' || i.status === 'pending') && daysBetween(today, i.dueOn) >= 0 && daysBetween(today, i.dueOn) <= 30,
+    (i) => receivable(i) && i.status !== 'paid' && i.dueOn >= today && i.dueOn <= horizon,
   )
   const overdue = invoices.filter((i) => receivable(i) && i.status === 'overdue')
 
   /* Collection is a ratio of money, not of documents, so a credit note
      belongs on both sides of it: it reduces what was billed, and once
-     refunded it reduces what was collected. */
-  const settled = invoices.filter((i) => i.dueOn <= today && i.status !== 'upcoming')
+     refunded it reduces what was collected. Deposits are on neither. */
+  const settled = invoices.filter((i) => i.dueOn <= today && i.type !== 'deposit')
   const billed = settled.reduce((a, i) => a + chargeSign(i.type) * i.amount, 0)
   const collected = settled.reduce((a, i) => a + chargeSign(i.type) * i.paidAmount, 0)
 
@@ -299,7 +390,7 @@ export function computeKpis(
     recurringDelta: delta(recurringRevenue, lastRecurring),
     advanceCollected,
     advanceDelta: delta(advanceCollected, lastAdvance),
-    depositsCollected,
+    depositsHeld: depositPosition(invoices).held,
     upcomingAmount: upcoming.reduce((a, i) => a + (i.amount - i.paidAmount), 0),
     upcomingCount: upcoming.length,
     overdueAmount: overdue.reduce((a, i) => a + (i.amount - i.paidAmount), 0),
@@ -310,7 +401,6 @@ export function computeKpis(
     urgentMaintenance: openMx.filter((m) => m.priority === 'urgent' || m.priority === 'high').length,
     maintenanceSpend: maintenance.reduce((a, m) => a + (m.actualCost ?? 0), 0),
     avgNightlyRate: shortStay.length ? shortStay.reduce((a, p) => a + p.price, 0) / shortStay.length : 0,
-    portfolioValue: properties.reduce((a, p) => a + (p.mode === 'long_term' ? p.price * 12 : p.price * 220), 0),
   }
 }
 
@@ -324,17 +414,15 @@ export function revenueSeries(invoices: Invoice[], months = 12) {
   for (let m = months - 1; m >= 0; m--) {
     const ref = new Date(TODAY.getFullYear(), TODAY.getMonth() - m, 1)
     const key = iso(ref).slice(0, 7)
-    const paid = invoices.filter((i) => i.paidOn?.slice(0, 7) === key)
     const recurring = earnedInMonth(invoices, key)
-    const advance = paid.reduce((a, i) => a + deferredPortion(i), 0)
+    const advance = invoices.reduce((a, i) => a + deferredPortion(i, key), 0)
     const billed = invoices
       .filter((i) => i.dueOn.slice(0, 7) === key && chargeClass(i.type) !== 'deposit')
       .reduce((a, i) => a + chargeSign(i.type) * i.amount, 0)
     out.push({
       key,
       label: ref.toLocaleDateString(presentation.locale, { month: 'short' }),
-      collected: paid.filter((i) => chargeClass(i.type) !== 'deposit')
-        .reduce((a, i) => a + chargeSign(i.type) * i.paidAmount, 0),
+      collected: cashBetween(invoices, firstOfMonth(key), firstOfMonth(shiftMonthKey(key, 1))),
       billed,
       recurring,
       advance,
@@ -373,41 +461,107 @@ export function occupancyMix(properties: Property[]) {
   }))
 }
 
-/** Per-property performance for the reports table. */
+/** A stretch of days: `from` included, `to` not. */
+export interface Range { from: string; to: string }
+
+const groupedBy = <T extends { propertyId: string }>(rows: T[]) => {
+  const map = new Map<string, T[]>()
+  for (const row of rows) {
+    const list = map.get(row.propertyId)
+    if (list) list.push(row)
+    else map.set(row.propertyId, [row])
+  }
+  return map
+}
+
+/**
+ * What each unit brought in and cost over a period.
+ *
+ * Costs are what was spent: jobs finished in the period at what they
+ * actually cost, and expenses dated in it. A finished job nobody has
+ * entered a cost for is counted as uncosted, not guessed at.
+ */
 export function propertyPerformance(
   properties: Property[],
   invoices: Invoice[],
   maintenance: MaintenanceRequest[],
   bookings: Booking[],
+  expenses: Expense[],
+  range: Range,
 ) {
+  const byInvoice = groupedBy(invoices)
+  const byJob = groupedBy(maintenance)
+  const byBooking = groupedBy(bookings)
+  const byExpense = groupedBy(expenses)
+  const inside = (d: string | null) => !!d && d >= range.from && d < range.to
+  const today = iso(TODAY)
+  /* Days that have not happened yet cannot have been let. */
+  const until = range.to < iso(addDays(TODAY, 1)) ? range.to : iso(addDays(TODAY, 1))
+
   return properties.map((p) => {
-    const inv = invoices.filter((i) => i.propertyId === p.id)
-    /* Deposits are held, not earned, so they stay out of revenue entirely. */
-    const earning = inv.filter((i) => chargeClass(i.type) !== 'deposit')
-    const revenue = earning.reduce((a, i) => a + chargeSign(i.type) * i.paidAmount, 0)
-    const recurring = earning.reduce((a, i) => a + (chargeSign(i.type) * i.paidAmount - deferredPortion(i)), 0)
-    const advances = earning.reduce((a, i) => a + deferredPortion(i), 0)
-    const billed = earning.reduce((a, i) => a + chargeSign(i.type) * i.amount, 0)
-    const outstanding = earning.filter(receivable).reduce((a, i) => a + (i.amount - i.paidAmount), 0)
-    const costs = maintenance.filter((m) => m.propertyId === p.id).reduce((a, m) => a + (m.actualCost ?? m.estimatedCost * 0.5), 0)
-    /* An open-ended rental is counted to today, not to a fabricated end. */
-    const nights = bookings
-      .filter((b) => b.propertyId === p.id && b.status !== 'cancelled')
-      .reduce((a, b) => a + Math.max(0, daysBetween(b.start, b.end ?? iso(TODAY))), 0)
+    const inv = byInvoice.get(p.id) ?? []
+    const revenue = cashBetween(inv, range.from, range.to)
+    const due = inv.filter((i) => i.type !== 'deposit' && inside(i.dueOn) && i.dueOn <= today)
+    const billed = due.reduce((a, i) => a + chargeSign(i.type) * i.amount, 0)
+    const settled = due.reduce((a, i) => a + chargeSign(i.type) * i.paidAmount, 0)
+    const outstanding = inv.filter((i) => receivable(i) && i.dueOn <= today).reduce((a, i) => a + (i.amount - i.paidAmount), 0)
+    const jobs = (byJob.get(p.id) ?? []).filter((m) => inside(m.completedOn))
+    const repairs = jobs.reduce((a, m) => a + (m.actualCost ?? 0), 0)
+    const uncosted = jobs.filter((m) => m.actualCost === null).length
+    const spent = (byExpense.get(p.id) ?? []).filter((e) => inside(e.spentOn)).reduce((a, e) => a + e.amount, 0)
+    const costs = repairs + spent
+
+    const from = p.acquiredOn > range.from ? p.acquiredOn : range.from
+    const available = Math.max(0, daysBetween(from, until))
+    const nights = (byBooking.get(p.id) ?? [])
+      .filter((b) => b.status !== 'cancelled')
+      .reduce((a, b) => {
+        const out = b.departedOn ?? (b.arrivedOn ? until : b.end ?? until)
+        return a + overlapDays(b.start, out, range.from, until)
+      }, 0)
+
     return {
       property: p,
       revenue,
-      recurring,
-      advances,
       billed,
       outstanding,
+      repairs,
+      expenses: spent,
       costs,
+      uncosted,
       net: revenue - costs,
       nights,
-      collection: billed ? (revenue / billed) * 100 : 100,
-      utilisation: Math.min(100, (nights / 180) * 100),
+      collection: billed > 0 ? (settled / billed) * 100 : null,
+      utilisation: available > 0 ? Math.min(100, (nights / available) * 100) : null,
     }
   })
+}
+
+/**
+ * What a landlord is owed for the units run on their behalf.
+ *
+ * Rent and other income collected, less the manager's fee on it, less
+ * what was spent on the unit. Deposits stay out: they are held for the
+ * tenant and are not the landlord's to receive.
+ */
+export function landlordStatement(
+  properties: Property[], invoices: Invoice[], maintenance: MaintenanceRequest[],
+  expenses: Expense[], range: Range,
+) {
+  const lines = propertyPerformance(properties, invoices, maintenance, [], expenses, range).map((r) => {
+    const fee = Math.round(Math.max(0, r.revenue) * (r.property.managementFeePct / 100))
+    return {
+      property: r.property, collected: r.revenue, fee,
+      repairs: r.repairs, expenses: r.expenses, uncosted: r.uncosted, net: r.revenue - fee - r.costs,
+    }
+  })
+  const sum = (k: 'collected' | 'fee' | 'repairs' | 'expenses' | 'net') => lines.reduce((a, l) => a + l[k], 0)
+  return {
+    lines,
+    collected: sum('collected'), fee: sum('fee'), repairs: sum('repairs'),
+    expenses: sum('expenses'), net: sum('net'),
+    uncosted: lines.reduce((a, l) => a + l.uncosted, 0),
+  }
 }
 
 /** Which properties free up inside the window — powers "becoming available". */

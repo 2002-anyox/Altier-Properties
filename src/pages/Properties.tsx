@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  Bath, BedDouble, Building2, LayoutGrid, List, MapPin, Maximize2, Plus, Search, SlidersHorizontal, Star, X,
+  Bath, BedDouble, Building2, LayoutGrid, List, MapPin, Maximize2, Plus, Search, SlidersHorizontal, X,
 } from 'lucide-react'
 import { PageHeader } from '../components/layout/PageHeader.js'
 import { PortfolioMap } from '../components/PropertyMap.js'
@@ -10,7 +10,7 @@ import { mapsConfigured } from '../lib/maps.js'
 import { PropertyImage } from '../components/PropertyImage.js'
 import {
   Button, Card, Chip, EmptyState, PROPERTY_STATUS_META, SearchInput, SegmentedControl, Select,
-  StatusChip, cx, statusLabel,
+  StatusChip, cx, statusLabel, usePages,
 } from '../components/ui'
 import { useStore } from '../lib/store.js'
 import { can } from '../lib/rbac.js'
@@ -20,7 +20,7 @@ import { PropertyFormModal } from '../components/forms/PropertyFormModal.js'
 import type { Property, PropertyStatus, PropertyType, TenancyMode } from '../lib/types.js'
 
 type View = 'grid' | 'list' | 'map'
-type SortKey = 'name' | 'price-desc' | 'price-asc' | 'yield' | 'status'
+type SortKey = 'name' | 'price-desc' | 'price-asc' | 'status'
 
 const TYPE_LABEL: Record<PropertyType, string> = {
   apartment: 'Apartment', house: 'House', villa: 'Villa',
@@ -28,7 +28,7 @@ const TYPE_LABEL: Record<PropertyType, string> = {
 }
 
 export default function Properties() {
-  const { state, dispatch, toast } = useStore()
+  const { state } = useStore()
   const [params, setParams] = useSearchParams()
   const [view, setView] = useState<View>('grid')
   const [query, setQuery] = useState('')
@@ -79,12 +79,13 @@ export default function Properties() {
       switch (sort) {
         case 'price-desc': return b.price - a.price
         case 'price-asc': return a.price - b.price
-        case 'yield': return b.yieldPct - a.yieldPct
         case 'status': return order.indexOf(a.status) - order.indexOf(b.status)
         default: return a.name.localeCompare(b.name)
       }
     })
   }, [state.properties, status, type, mode, district, manager, query, sort])
+
+  const page = usePages(filtered)
 
   const counts = useMemo(() => {
     const by = (s: PropertyStatus) => state.properties.filter((p) => p.status === s).length
@@ -108,14 +109,15 @@ export default function Properties() {
               value={view}
               onChange={setView}
               options={[
-                { value: 'grid', label: <span className="inline-flex items-center gap-1.5"><LayoutGrid size={14} /><span className="hidden sm:inline">Grid</span></span> },
-                { value: 'list', label: <span className="inline-flex items-center gap-1.5"><List size={14} /><span className="hidden sm:inline">List</span></span> },
-                { value: 'map', label: <span className="inline-flex items-center gap-1.5"><MapPin size={14} /><span className="hidden sm:inline">Map</span></span> },
+                { value: 'grid', label: <span className="inline-flex items-center gap-1.5"><LayoutGrid size={14} /><span className="sr-only sm:not-sr-only">Grid</span></span> },
+                { value: 'list', label: <span className="inline-flex items-center gap-1.5"><List size={14} /><span className="sr-only sm:not-sr-only">List</span></span> },
+                /* Only with a real map behind it. */
+                ...(mapsConfigured() ? [{ value: 'map' as const, label: <span className="inline-flex items-center gap-1.5"><MapPin size={14} /><span className="sr-only sm:not-sr-only">Map</span></span> }] : []),
               ]}
             />
             {can(state.role, 'edit:properties') && (
               <Button variant="primary" icon={<Plus size={15} />} onClick={() => setAdding(true)}>
-                <span className="hidden sm:inline">Add property</span>
+                Add property
               </Button>
             )}
           </>
@@ -140,7 +142,6 @@ export default function Properties() {
             <option value="name">Sort: name</option>
             <option value="price-desc">Sort: price, high to low</option>
             <option value="price-asc">Sort: price, low to high</option>
-            <option value="yield">Sort: yield</option>
             <option value="status">Sort: status</option>
           </Select>
         </div>
@@ -242,16 +243,18 @@ export default function Properties() {
       ) : view === 'map' ? (
         <MapView properties={filtered} />
       ) : view === 'list' ? (
-        <ListView properties={filtered} team={state.team} />
+        <ListView properties={page.rows} team={state.team} />
       ) : (
         <motion.ul variants={listVariants} initial="initial" animate="animate" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {filtered.map((p) => (
+          {page.rows.map((p) => (
             <motion.li key={p.id} variants={itemVariants}>
-              <PropertyCard property={p} managerName={state.team.find((t) => t.id === p.managerId)?.name ?? '—'} />
+              <PropertyCard property={p} managerName={state.team.find((t) => t.id === p.managerId)?.name ?? ''} />
             </motion.li>
           ))}
         </motion.ul>
       )}
+
+      {view !== 'map' && page.more}
 
       <PropertyFormModal open={adding} onClose={() => setAdding(false)} />
     </>
@@ -269,11 +272,6 @@ function PropertyCard({ property: p, managerName }: { property: Property; manage
           <PropertyImage seed={p.photoSeed} type={p.type} className="h-full" rounded="" />
         </div>
         <div className="absolute left-3 top-3"><StatusChip status={p.status} onImage /></div>
-        <div className="absolute bottom-3 right-3">
-          <Chip className="bg-navy-950/70 text-white backdrop-blur-sm">
-            <Star size={11} className="fill-gold text-gold-text" /> {p.rating.toFixed(1)}
-          </Chip>
-        </div>
       </div>
 
       <div className="p-5">
@@ -301,7 +299,7 @@ function PropertyCard({ property: p, managerName }: { property: Property; manage
               {money(p.price)}
               <span className="ml-1 text-[12px] font-normal text-ink-muted">{p.mode === 'short_stay' ? '/ night' : '/ month'}</span>
             </p>
-            <p className="mt-1.5 text-[11.5px] text-ink-muted">Managed by {managerName.split(' ')[0]}</p>
+            {managerName && <p className="mt-1.5 text-[12px] text-ink-muted">Managed by {managerName}</p>}
           </div>
           <Chip className="bg-surface-inset text-ink-secondary">{TYPE_LABEL[p.type]}</Chip>
         </div>
@@ -322,7 +320,6 @@ function ListView({ properties, team }: { properties: Property[]; team: Array<{ 
               <th scope="col" className="px-4 py-3 font-medium">Type</th>
               <th scope="col" className="px-4 py-3 font-medium">Status</th>
               <th scope="col" className="px-4 py-3 font-medium">Manager</th>
-              <th scope="col" className="px-4 py-3 text-right font-medium">Yield</th>
               <th scope="col" className="px-5 py-3 text-right font-medium sm:px-6">Price</th>
             </tr>
           </thead>
@@ -342,9 +339,8 @@ function ListView({ properties, team }: { properties: Property[]; team: Array<{ 
                 <td className="px-4 py-3 text-ink-secondary">{TYPE_LABEL[p.type]}</td>
                 <td className="px-4 py-3"><StatusChip status={p.status} /></td>
                 <td className="px-4 py-3 text-ink-secondary">{team.find((t) => t.id === p.managerId)?.name ?? '—'}</td>
-                <td className="tnum px-4 py-3 text-right text-ink-secondary">{p.yieldPct}%</td>
                 <td className="tnum px-5 py-3 text-right font-semibold text-ink sm:px-6">
-                  {money(p.price)}<span className="ml-1 text-[11px] font-normal text-ink-muted">{p.mode === 'short_stay' ? '/n' : '/m'}</span>
+                  {money(p.price)}<span className="ml-1 text-[11px] font-normal text-ink-muted">{p.mode === 'short_stay' ? '/ night' : '/ month'}</span>
                 </td>
               </tr>
             ))}
@@ -361,48 +357,12 @@ function MapView({ properties }: { properties: Property[] }) {
   return (
     <div className="grid gap-4 lg:grid-cols-3">
       <Card className="relative overflow-hidden lg:col-span-2">
-        {/* A real map when there is a key for one. The schematic below is
-            what a build without a key falls back to: it clusters units by
-            district, which is all it ever claimed to do. */}
-        {mapsConfigured() ? (
-          <PortfolioMap
-            properties={properties}
-            selectedId={active?.id ?? null}
-            onSelect={(id) => setActive(properties.find((p) => p.id === id) ?? null)}
-            className="aspect-[4/3] w-full rounded-none border-0 sm:aspect-[16/10]"
-          />
-        ) : (
-        <div className="relative aspect-[4/3] w-full bg-surface-inset sm:aspect-[16/10]">
-          {/* Schematic district plan — no tiles, no network, still spatially useful */}
-          <svg viewBox="0 0 100 70" className="absolute inset-0 h-full w-full" aria-label="Schematic map of the portfolio">
-            <defs>
-              <pattern id="grid-map" width="5" height="5" patternUnits="userSpaceOnUse">
-                <path d="M5 0H0V5" fill="none" stroke="var(--viz-grid)" strokeWidth="0.25" />
-              </pattern>
-            </defs>
-            <rect width="100" height="70" fill="url(#grid-map)" />
-            <path d="M0 58 Q26 52 52 57 T100 54 L100 70 L0 70 Z" fill="var(--viz-1)" opacity="0.10" />
-            <path d="M0 58 Q26 52 52 57 T100 54" fill="none" stroke="var(--viz-1)" strokeWidth="0.4" opacity="0.5" />
-            <text x="4" y="67" fontSize="2.6" fill="var(--viz-axis)">Lake Victoria</text>
-          </svg>
-
-          {properties.map((p) => {
-            const meta = PROPERTY_STATUS_META[p.status]
-            return (
-              <button
-                key={p.id}
-                onClick={() => setActive(p)}
-                aria-label={`${p.name}, ${meta.label}`}
-                className="absolute -translate-x-1/2 -translate-y-1/2 transition-transform duration-200 hover:scale-125 focus-visible:scale-125"
-                style={{ left: `${6 + p.address.x * 88}%`, top: `${10 + p.address.y * 74}%` }}
-              >
-                <span className={cx('block h-3 w-3 rounded-full ring-2 ring-[rgb(var(--c-surface-card))]', meta.dot)} />
-                {active?.id === p.id && <span className={cx('absolute inset-0 animate-ping rounded-full opacity-60', meta.dot)} />}
-              </button>
-            )
-          })}
-        </div>
-        )}
+        <PortfolioMap
+          properties={properties}
+          selectedId={active?.id ?? null}
+          onSelect={(id) => setActive(properties.find((p) => p.id === id) ?? null)}
+          className="aspect-[4/3] w-full rounded-none border-0 sm:aspect-[16/10]"
+        />
         <div className="flex flex-wrap gap-x-4 gap-y-2 border-t border-line px-5 py-3">
           {(Object.keys(PROPERTY_STATUS_META) as Array<keyof typeof PROPERTY_STATUS_META>).map((k) => (
             <span key={k} className="inline-flex items-center gap-1.5 text-[11.5px] text-ink-secondary">
@@ -440,7 +400,7 @@ function MapView({ properties }: { properties: Property[] }) {
           <EmptyState
             icon={<MapPin size={22} />}
             title="Select a property"
-            body="Every pin is coloured by status. Choose one to see its details, rate and amenities without leaving the map."
+            body="Choose a pin to see the property here."
           />
         )}
       </Card>

@@ -3,17 +3,17 @@ import { motion } from 'framer-motion'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowRight, Banknote, BedDouble, Building2, CalendarCheck, CalendarClock, CircleDollarSign,
-  DoorOpen, Plus, Sparkles, TriangleAlert, Users, Wrench,
+  DoorOpen, Plus, TriangleAlert, Users, Wrench,
 } from 'lucide-react'
 import { PageHeader } from '../components/layout/PageHeader.js'
 import { StatTile } from '../components/StatTile.js'
 import { AreaTrendChart, ChartFrame, DonutChart, VIZ, VIZ_STATUS } from '../components/charts'
-import { Button, Card, CardHeader, Chip, EmptyState, Meter, PROPERTY_STATUS_META, StatusChip, cx, statusLabel } from '../components/ui'
-import { currentMember, useStore } from '../lib/store.js'
+import { Button, ButtonLink, Card, CardHeader, Chip, EmptyState, Meter, cx, pressable, statusLabel } from '../components/ui'
+import { currentMember, useLookups, useStore } from '../lib/store.js'
 import { can } from '../lib/rbac.js'
 import { TODAY, daysBetween, iso } from '../lib/dates.js'
 import { money, pct, relativeDay, shortDate } from '../lib/format.js'
-import { ageingBuckets, computeKpis, occupancyMix, revenueSeries, upcomingAvailability } from '../lib/derive.js'
+import { ageingBuckets, computeKpis, occupancyMix, receivable, revenueSeries, upcomingAvailability } from '../lib/derive.js'
 import { listVariants } from '../lib/motion.js'
 import { CHARGE_TYPE_LABEL } from '../lib/labels.js'
 
@@ -22,8 +22,9 @@ export default function Dashboard() {
   const navigate = useNavigate()
   const { properties, invoices, clients, maintenance, bookings, role } = state
   const me = currentMember(state)
+  const { propertyById, clientById } = useLookups()
 
-  const kpis = useMemo(() => computeKpis(properties, invoices, clients, maintenance, bookings), [properties, invoices, clients, maintenance, bookings])
+  const kpis = useMemo(() => computeKpis(properties, invoices, clients, maintenance), [properties, invoices, clients, maintenance])
   const revenue = useMemo(() => revenueSeries(invoices), [invoices])
   const mix = useMemo(() => occupancyMix(properties), [properties])
   const ageing = useMemo(() => ageingBuckets(invoices), [invoices])
@@ -36,8 +37,9 @@ export default function Dashboard() {
       .flatMap((b) => {
         const rows: Array<{ id: string; kind: 'in' | 'out'; date: string; booking: typeof b }> = []
         const inGap = daysBetween(today, b.start)
-        if (inGap >= 0 && inGap <= 7) rows.push({ id: `${b.id}-in`, kind: 'in', date: b.start, booking: b })
-        if (b.end) {
+        /* Somebody who has already arrived, or already left, is not due to. */
+        if (!b.arrivedOn && b.status !== 'completed' && inGap >= 0 && inGap <= 7) rows.push({ id: `${b.id}-in`, kind: 'in', date: b.start, booking: b })
+        if (b.end && !b.departedOn && b.status !== 'completed') {
           const outGap = daysBetween(today, b.end)
           if (outGap >= 0 && outGap <= 7) rows.push({ id: `${b.id}-out`, kind: 'out', date: b.end, booking: b })
         }
@@ -48,14 +50,15 @@ export default function Dashboard() {
   }, [bookings, today])
 
   const overdue = useMemo(
-    () => invoices.filter((i) => i.status === 'overdue').slice(0, 5),
+    () => invoices.filter((i) => receivable(i) && i.status === 'overdue')
+      .sort((a, b) => (a.dueOn < b.dueOn ? -1 : 1)).slice(0, 5),
     [invoices],
   )
 
   const upcoming = useMemo(
     () =>
       invoices
-        .filter((i) => (i.status === 'upcoming' || i.status === 'pending') && daysBetween(today, i.dueOn) >= 0 && daysBetween(today, i.dueOn) <= 14)
+        .filter((i) => receivable(i) && i.status !== 'paid' && i.amount > i.paidAmount && daysBetween(today, i.dueOn) >= 0 && daysBetween(today, i.dueOn) <= 14)
         .sort((a, b) => (a.dueOn < b.dueOn ? -1 : 1))
         .slice(0, 5),
     [invoices, today],
@@ -71,7 +74,6 @@ export default function Dashboard() {
     ]
   }, [maintenance])
 
-  const revenueTrend = revenue.map((r) => r.collected)
   const greeting = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 18 ? 'Good afternoon' : 'Good evening'
   const showMoney = can(role, 'view:financials')
 
@@ -93,9 +95,9 @@ export default function Dashboard() {
   const portfolioLine = kpis.totalProperties === 0
     ? 'No properties yet. Add the first one and the figures here start filling in.'
     : `${kpis.totalProperties} ${kpis.totalProperties === 1 ? 'property' : 'properties'}${where}. `
-      + (kpis.overdueCount > 0
-        ? `${kpis.overdueCount} ${kpis.overdueCount === 1 ? 'payment needs' : 'payments need'} chasing today.`
-        : 'Collections are clean today.')
+      + (!can(role, 'view:payments') ? '' : kpis.overdueCount > 0
+        ? `${kpis.overdueCount} ${kpis.overdueCount === 1 ? 'payment is' : 'payments are'} overdue.`
+        : 'Nothing is overdue.')
 
   return (
     <>
@@ -105,9 +107,7 @@ export default function Dashboard() {
         description={portfolioLine}
         actions={
           <>
-            <Button variant="secondary" icon={<CalendarClock size={15} />} onClick={() => navigate('/availability')}>
-              Availability
-            </Button>
+            {can(role, 'view:calendar') && <ButtonLink to="/availability" icon={<CalendarClock size={15} />}>Availability</ButtonLink>}
             {can(role, 'edit:properties') && (
               <Button variant="primary" icon={<Plus size={15} />} onClick={() => navigate('/properties?new=1')}>
                 Add property
@@ -124,9 +124,7 @@ export default function Dashboard() {
             <div className="on-dark card relative h-full overflow-hidden bg-navy-900 p-6 text-[rgb(var(--c-text-onrail))] dark:bg-surface-card dark:ring-1 dark:ring-inset dark:ring-gold/25">
               <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-gold/10 blur-3xl" aria-hidden />
               <div className="relative">
-                <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-gold-text">
-                  <Sparkles size={12} /> This month
-                </p>
+                <p className="text-[13px] font-medium text-gold-text">Income earned this month</p>
                 <p
                   className="mt-4 text-[clamp(34px,3.4vw,44px)] font-semibold leading-none tracking-[-0.03em] text-white dark:text-ink"
                   title={money(kpis.recurringRevenue)}
@@ -134,13 +132,11 @@ export default function Dashboard() {
                   {money(kpis.recurringRevenue, true)}
                 </p>
                 <p className="mt-2.5 text-[13px] text-[rgb(var(--c-text-onrail-muted))] dark:text-ink-muted">
-                  Recurring revenue earned
                   {kpis.recurringDelta === null ? (
                     // No last month to compare against, so no comparison is drawn.
-                    ' this month'
+                    'Rent and stays, day by day'
                   ) : (
                     <>
-                      {' · '}
                       <span className={cx('font-medium', kpis.recurringDelta >= 0 ? 'text-status-good-ink' : 'text-status-critical-ink')}>
                         {kpis.recurringDelta >= 0 ? '+' : ''}{kpis.recurringDelta.toFixed(1)}%
                       </span>{' '}
@@ -156,22 +152,22 @@ export default function Dashboard() {
                     label="Cash collected"
                     value={money(kpis.monthlyRevenue, true)}
                     note={kpis.monthlyRevenueDelta === null
-                      ? 'rent, bookings and fees'
-                      : `${kpis.monthlyRevenueDelta >= 0 ? '+' : ''}${kpis.monthlyRevenueDelta.toFixed(1)}% vs last month — rent, bookings and fees`}
+                      ? 'rent, stays and fees, without deposits'
+                      : `${kpis.monthlyRevenueDelta >= 0 ? '+' : ''}${kpis.monthlyRevenueDelta.toFixed(1)}% on the same days last month`}
                   />
                   <Row
-                    label="— of which advance"
+                    label="Paid ahead"
                     value={money(kpis.advanceCollected, true)}
-                    note="buys occupancy beyond this month"
+                    note="part of that cash, for months still to come"
                   />
                   <Row
                     label="Deposits held"
-                    value={money(kpis.depositsCollected, true)}
-                    note="refundable — never revenue"
+                    value={money(kpis.depositsHeld, true)}
+                    note="belongs to tenants, not income"
                   />
                   <div className="border-t border-white/10 pt-3.5 dark:border-line" />
-                  <Row label="Collection rate" value={pct(kpis.collectionRate, 1)} meter={kpis.collectionRate ?? undefined} />
-                  <Row label="Overdue balance" value={money(kpis.overdueAmount, true)} tone="critical" />
+                  <Row label="Collected of what fell due" value={pct(kpis.collectionRate, 1)} meter={kpis.collectionRate ?? undefined} />
+                  <Row label="Overdue balance" value={money(kpis.overdueAmount, true)} tone={kpis.overdueAmount > 0 ? 'critical' : undefined} />
                 </div>
               </div>
             </div>
@@ -184,22 +180,22 @@ export default function Dashboard() {
         >
           <StatTile
             label="Total properties" value={String(kpis.totalProperties)} rawValue={kpis.totalProperties}
-            footnote={`${properties.filter((p) => p.mode === 'rental').length} open rentals · ${properties.filter((p) => p.mode === 'short_stay').length} short-stay`}
+            footnote={`${properties.filter((p) => p.mode !== 'short_stay').length} for rent · ${properties.filter((p) => p.mode === 'short_stay').length} short stay`}
             to="/properties" icon={<Building2 size={15} />} tone="gold"
           />
           <StatTile
             label="Occupied units" value={String(kpis.occupiedUnits)} rawValue={kpis.occupiedUnits}
-            footnote={`${pct(kpis.occupancyRate)} occupancy including reserved`}
+            footnote={kpis.occupancyRate === null ? 'Nothing to let yet' : `${pct(kpis.occupancyRate)} let, counting reserved`}
             to="/properties?status=occupied" icon={<BedDouble size={15} />}
           />
           <StatTile
             label="Vacant units" value={String(kpis.vacantUnits)} rawValue={kpis.vacantUnits}
-            footnote={`${pct(kpis.vacancyRate)} vacancy rate`}
+            footnote={kpis.vacancyRate === null ? 'Nothing to let yet' : `${pct(kpis.vacancyRate)} of what can be let`}
             to="/properties?status=available" icon={<DoorOpen size={15} />}
           />
           <StatTile
             label="Active clients" value={String(kpis.activeClients)} rawValue={kpis.activeClients}
-            footnote={`${clients.filter((c) => c.kind === 'corporate').length} corporate accounts`}
+            footnote={`${clients.length} on file`}
             to="/clients" icon={<Users size={15} />}
           />
           {showMoney && (
@@ -207,8 +203,8 @@ export default function Dashboard() {
               <StatTile
                 label="Overdue payments" value={money(kpis.overdueAmount, true)} rawValue={kpis.overdueAmount}
                 format={(n) => money(n, true)}
-                footnote={`${kpis.overdueCount} invoices past due`} to="/payments?status=overdue"
-                icon={<TriangleAlert size={15} />} tone="critical"
+                footnote={`${kpis.overdueCount} charge${kpis.overdueCount === 1 ? '' : 's'} past due`} to="/payments?status=overdue"
+                icon={<TriangleAlert size={15} />} tone={kpis.overdueCount > 0 ? 'critical' : 'default'}
               />
               <StatTile
                 label="Upcoming payments" value={money(kpis.upcomingAmount, true)} rawValue={kpis.upcomingAmount}
@@ -237,12 +233,12 @@ export default function Dashboard() {
         {showMoney && (
           <ChartFrame
             className="xl:col-span-2"
-            title="Revenue earned vs advance received"
-            subtitle="Revenue earned each month against cash received for occupancy beyond it"
+            title="Earned against paid ahead"
+            subtitle="Income earned each month, and money received for months still to come"
             empty={state.invoices.length === 0 ? 'Charges appear here once an agreement has raised some.' : undefined}
             legend={[
               { label: 'Earned', color: VIZ[0] },
-              { label: 'Received in advance', color: VIZ[1] },
+              { label: 'Paid ahead', color: VIZ[1] },
             ]}
             table={
               <table className="w-full text-left text-[12.5px]">
@@ -250,7 +246,7 @@ export default function Dashboard() {
                   <tr className="border-b border-line">
                     <th scope="col" className="py-2 pr-4 font-medium">Month</th>
                     <th scope="col" className="py-2 pr-4 text-right font-medium">Earned</th>
-                    <th scope="col" className="py-2 pr-4 text-right font-medium">In advance</th>
+                    <th scope="col" className="py-2 pr-4 text-right font-medium">Paid ahead</th>
                     <th scope="col" className="py-2 text-right font-medium">Cash in</th>
                   </tr>
                 </thead>
@@ -272,7 +268,7 @@ export default function Dashboard() {
               xKey="label"
               series={[
                 { key: 'recurring', label: 'Earned', color: VIZ[0] },
-                { key: 'advance', label: 'Received in advance', color: VIZ[1], dashed: true },
+                { key: 'advance', label: 'Paid ahead', color: VIZ[1], dashed: true },
               ]}
               format={(n) => money(n, true)}
               height={244}
@@ -282,7 +278,7 @@ export default function Dashboard() {
 
         <ChartFrame
           title="Portfolio status"
-          subtitle={`${pct(kpis.occupancyRate)} occupancy · ${pct(kpis.vacancyRate)} vacancy`}
+          subtitle={kpis.occupancyRate === null ? 'What each property is doing today' : `${pct(kpis.occupancyRate)} let or reserved · ${pct(kpis.vacancyRate)} empty`}
           empty={state.properties.length === 0 ? 'Nothing to show until the portfolio has a property in it.' : undefined}
           className={showMoney ? '' : 'xl:col-span-3'}
           table={
@@ -330,12 +326,12 @@ export default function Dashboard() {
             />
             <div className="mt-3 flex-1">
               {overdue.length === 0 ? (
-                <EmptyState icon={<Banknote size={20} />} title="Nothing overdue" body="Every invoice due to date has been settled." />
+                <EmptyState icon={<Banknote size={20} />} title="Nothing overdue" body={invoices.length === 0 ? 'Charges that pass their due date unpaid appear here.' : 'Everything due so far has been paid.'} />
               ) : (
                 <ul className="divide-y divide-[rgb(var(--c-border))]">
                   {overdue.map((inv) => {
-                    const p = properties.find((x) => x.id === inv.propertyId)
-                    const c = clients.find((x) => x.id === inv.clientId)
+                    const p = propertyById(inv.propertyId)
+                    const c = clientById(inv.clientId)
                     const late = Math.abs(daysBetween(today, inv.dueOn))
                     return (
                       <li key={inv.id}>
@@ -346,7 +342,7 @@ export default function Dashboard() {
                           </span>
                           <span className="shrink-0 text-right">
                             <span className="tnum block text-[13.5px] font-semibold text-ink">{money(inv.amount - inv.paidAmount)}</span>
-                            <span className="block text-[11.5px] text-status-critical-ink">{late}d late</span>
+                            <span className="block text-[11.5px] text-status-critical-ink">{late} day{late === 1 ? '' : 's'} late</span>
                           </span>
                         </Link>
                       </li>
@@ -355,9 +351,11 @@ export default function Dashboard() {
                 </ul>
               )}
             </div>
-            <div className="border-t border-line px-5 py-3 sm:px-6">
-              <p className="text-[11.5px] text-ink-muted">Oldest bucket: {ageing.filter((b) => b.count).slice(-1)[0]?.label ?? 'none'}</p>
-            </div>
+            {overdue.length > 0 && (
+              <p className="border-t border-line px-5 py-3 text-[12px] text-ink-muted sm:px-6">
+                Oldest is {ageing.filter((b) => b.count).slice(-1)[0]?.label} late
+              </p>
+            )}
           </Card>
         )}
 
@@ -365,18 +363,19 @@ export default function Dashboard() {
           <CardHeader
             title="Arrivals & departures"
             subtitle="Next seven days"
-            action={<Link to="/bookings" className="text-[12.5px] font-medium text-gold-text link-underline">All bookings</Link>}
+            action={<Link to="/bookings" className="text-[12.5px] font-medium text-gold-text link-underline">All agreements</Link>}
           />
           <div className="mt-3 flex-1">
             {movements.length === 0 ? (
-              <EmptyState icon={<CalendarCheck size={20} />} title="A quiet week" body="No check-ins or check-outs are scheduled in the next seven days across the portfolio." />
+              <EmptyState icon={<CalendarCheck size={20} />} title="Nobody is due" body="No arrivals or departures in the next seven days." />
             ) : (
               <ul className="divide-y divide-[rgb(var(--c-border))]">
                 {movements.map((m) => {
-                  const p = properties.find((x) => x.id === m.booking.propertyId)
-                  const c = clients.find((x) => x.id === m.booking.clientId)
+                  const p = propertyById(m.booking.propertyId)
+                  const c = clientById(m.booking.clientId)
                   return (
-                    <li key={m.id} className="flex items-center gap-3 px-5 py-3 sm:px-6">
+                    <li key={m.id}>
+                      <Link to={`/bookings?booking=${m.booking.id}`} className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-surface-inset sm:px-6">
                       <span
                         className={cx(
                           'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg',
@@ -391,9 +390,10 @@ export default function Dashboard() {
                         <span className="block truncate text-[12px] text-ink-muted">{p?.name}</span>
                       </span>
                       <span className="shrink-0 text-right">
-                        <span className="block text-[12.5px] font-medium text-ink">{m.kind === 'in' ? 'Check-in' : 'Check-out'}</span>
+                        <span className="block text-[12.5px] font-medium text-ink">{m.kind === 'in' ? 'Arriving' : 'Leaving'}</span>
                         <span className="block text-[11.5px] text-ink-muted">{shortDate(m.date)} · {relativeDay(m.date)}</span>
                       </span>
+                      </Link>
                     </li>
                   )
                 })}
@@ -405,8 +405,8 @@ export default function Dashboard() {
         <div className="flex flex-col gap-4">
           <Card>
             <CardHeader
-              title="Maintenance pipeline"
-              subtitle={`${kpis.openMaintenance} open jobs`}
+              title="Open maintenance"
+              subtitle={`${kpis.openMaintenance} job${kpis.openMaintenance === 1 ? '' : 's'}`}
               action={<Link to="/maintenance" className="text-[12.5px] font-medium text-gold-text link-underline">Open board</Link>}
             />
             <ul className="mt-4 space-y-3 px-5 pb-5 sm:px-6">
@@ -430,7 +430,7 @@ export default function Dashboard() {
             />
             {freeingUp.length === 0 ? (
               <div className="px-5 pb-5 pt-3 text-[13px] text-ink-muted sm:px-6">
-                Nothing frees up in the next 45 days — the portfolio is fully committed.
+                {properties.length === 0 ? 'Units whose agreements are ending appear here.' : 'No unit becomes free in the next 45 days.'}
               </div>
             ) : (
               <ul className="mt-2 divide-y divide-[rgb(var(--c-border))]">
@@ -442,7 +442,7 @@ export default function Dashboard() {
                         <span className="block truncate text-[11.5px] text-ink-muted">{property.address.district}</span>
                       </span>
                       <Chip className={inDays <= 14 ? 'bg-gold-soft text-gold-ink' : 'bg-surface-inset text-ink-secondary'}>
-                        {inDays === 0 ? 'today' : `${inDays}d`}
+                        {inDays === 0 ? 'Now' : `${inDays} day${inDays === 1 ? '' : 's'}`}
                       </Chip>
                     </Link>
                   </li>
@@ -457,8 +457,8 @@ export default function Dashboard() {
         <Card className="mt-4">
           <CardHeader
             title="Due in the next fortnight"
-            subtitle={`${upcoming.length} payment obligations approaching`}
-            action={<Link to="/payments" className="text-[12.5px] font-medium text-gold-text link-underline">Payments dashboard</Link>}
+            subtitle="The next few charges falling due"
+            action={<Link to="/payments" className="text-[12.5px] font-medium text-gold-text link-underline">All payments</Link>}
           />
           <div className="scroll-x mt-3">
             <table className="w-full min-w-[640px] text-left text-[13px]">
@@ -473,14 +473,14 @@ export default function Dashboard() {
               </thead>
               <tbody className="divide-y divide-[rgb(var(--c-border))]">
                 {upcoming.map((inv) => {
-                  const p = properties.find((x) => x.id === inv.propertyId)
-                  const c = clients.find((x) => x.id === inv.clientId)
+                  const p = propertyById(inv.propertyId)
+                  const c = clientById(inv.clientId)
                   return (
-                    <tr key={inv.id} className="transition-colors hover:bg-surface-inset/60">
+                    <tr key={inv.id} {...pressable(() => navigate(`/payments?invoice=${inv.id}`), `Open ${inv.number}`)} className="cursor-pointer transition-colors hover:bg-surface-inset/60">
                       <td className="px-5 py-3 font-medium text-ink sm:px-6">{c?.name}</td>
                       <td className="px-4 py-3 text-ink-secondary">{p?.name}</td>
                       <td className="px-4 py-3 text-ink-secondary">{CHARGE_TYPE_LABEL[inv.type]}</td>
-                      <td className="tnum px-4 py-3 text-right font-semibold text-ink">{money(inv.amount)}</td>
+                      <td className="tnum px-4 py-3 text-right font-semibold text-ink">{money(inv.amount - inv.paidAmount)}</td>
                       <td className="px-5 py-3 text-right text-ink-secondary sm:px-6">
                         {shortDate(inv.dueOn)} <span className="text-ink-muted">· {relativeDay(inv.dueOn)}</span>
                       </td>

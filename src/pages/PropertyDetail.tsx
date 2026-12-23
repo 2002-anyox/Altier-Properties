@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
-  Bath, BedDouble, CalendarRange, Check, Download, FileText, Maximize2, MapPin, Pencil,
-  Receipt, Star, Trash2, TrendingUp, User, Wrench,
+  Bath, BedDouble, CalendarRange, Check, Maximize2, MapPin, Pencil, Plus,
+  Receipt, Trash2, User, Users, Wrench,
 } from 'lucide-react'
 import { PageHeader } from '../components/layout/PageHeader.js'
 import { PortfolioMap } from '../components/PropertyMap.js'
@@ -12,17 +12,21 @@ import { pinOf } from '../lib/geo.js'
 import { PropertyImage } from '../components/PropertyImage.js'
 import { ChartFrame, ColumnChart, VIZ } from '../components/charts'
 import {
-  Avatar, Button, Card, CardHeader, Chip, EmptyState, InvoiceChip, MaintenanceChip, Meter,
-  PROPERTY_STATUS_META, PriorityChip, Select, StatusChip, Tabs, cx, statusLabel,
+  Avatar, Button, ButtonLink, Card, CardHeader, Chip, EmptyState, InvoiceChip, MaintenanceChip, Meter,
+  PriorityChip, Select, StatusChip, Tabs, cx, pressable, usePages,
 } from '../components/ui'
+import { Documents } from '../components/Documents.js'
+import { ExpensesView } from '../components/MoneyLists.js'
+import { ExpenseModal } from '../components/forms/MoneyForms.js'
+import { api } from '../lib/api.js'
+import { cashBetween, chargeSign, entriesOf, receivable } from '../lib/derive.js'
 import { useStore } from '../lib/store.js'
 import { PropertyFormModal } from '../components/forms/PropertyFormModal.js'
 import { ConfirmDelete } from '../components/forms/ConfirmDelete.js'
 import { can } from '../lib/rbac.js'
-import { TODAY, daysBetween, iso } from '../lib/dates.js'
+import { TODAY, addDays, daysBetween, iso } from '../lib/dates.js'
 import { mediumDate, money, relativeDay, shortDate } from '../lib/format.js'
 import { itemVariants, listVariants } from '../lib/motion.js'
-import type { PropertyStatus } from '../lib/types.js'
 import { BOOKING_STATUS_LABEL, TENANCY_MODE_LABEL } from '../lib/labels.js'
 
 type Tab = 'overview' | 'occupancy' | 'financials' | 'maintenance' | 'documents' | 'activity'
@@ -30,54 +34,69 @@ type Tab = 'overview' | 'occupancy' | 'financials' | 'maintenance' | 'documents'
 export default function PropertyDetail() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
-  const { state, dispatch, toast } = useStore()
+  const { state, save } = useStore()
   const [tab, setTab] = useState<Tab>('overview')
   const [editing, setEditing] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const [spending, setSpending] = useState(false)
 
   const property = state.properties.find((p) => p.id === id)
-  const invoices = useMemo(() => state.invoices.filter((i) => i.propertyId === id), [state.invoices, id])
+  const invoices = useMemo(() => state.invoices.filter((i) => i.propertyId === id)
+    .sort((a, b) => (a.dueOn < b.dueOn ? 1 : -1)), [state.invoices, id])
+  const expenses = useMemo(() => state.expenses.filter((x) => x.propertyId === id), [state.expenses, id])
+  const page = usePages(invoices, 12)
   const jobs = useMemo(() => state.maintenance.filter((m) => m.propertyId === id), [state.maintenance, id])
   const bookings = useMemo(
     () => state.bookings.filter((b) => b.propertyId === id).sort((a, b) => (a.start < b.start ? 1 : -1)),
     [state.bookings, id],
   )
 
+  const monthly = useMemo(() => {
+    const out: Array<{ label: string; income: number; costs: number }> = []
+    for (let m = 5; m >= 0; m--) {
+      const from = iso(new Date(TODAY.getFullYear(), TODAY.getMonth() - m, 1))
+      const to = iso(new Date(TODAY.getFullYear(), TODAY.getMonth() - m + 1, 1))
+      const within = (d: string | null) => !!d && d >= from && d < to
+      out.push({
+        label: new Date(`${from}T00:00:00`).toLocaleDateString('en-GB', { month: 'short' }),
+        income: cashBetween(invoices, from, to),
+        costs: jobs.filter((j) => within(j.completedOn)).reduce((a, j) => a + (j.actualCost ?? 0), 0)
+          + expenses.filter((x) => within(x.spentOn)).reduce((a, x) => a + x.amount, 0),
+      })
+    }
+    return out
+  }, [invoices, jobs, expenses])
+
   if (!property) {
     return (
       <Card>
-        <EmptyState icon={<MapPin size={22} />} title="Property not found" body="That property is no longer in the portfolio." action={<Link to="/properties"><Button variant="secondary">Back to properties</Button></Link>} />
+        <EmptyState icon={<MapPin size={22} />} title="Property not found" body="That property is no longer in the portfolio." action={<ButtonLink to="/properties">Back to properties</ButtonLink>} />
       </Card>
     )
   }
 
   const manager = state.team.find((t) => t.id === property.managerId)
-  const current = bookings.find((b) => b.status === 'in_progress')
+  const landlord = property.landlordId ? state.clients.find((c) => c.id === property.landlordId) : undefined
+  const current = bookings.find((b) => b.arrivedOn && !b.departedOn)
+    ?? bookings.find((b) => b.status === 'in_progress')
   const currentClient = current ? state.clients.find((c) => c.id === current.clientId) : undefined
   const rentCovered = current?.paidThrough ? daysBetween(iso(TODAY), current.paidThrough) : 0
-  const revenue = invoices.reduce((a, i) => a + i.paidAmount, 0)
-  const outstanding = invoices.reduce((a, i) => a + (i.amount - i.paidAmount), 0)
-  const spend = jobs.reduce((a, m) => a + (m.actualCost ?? 0), 0)
+  const tomorrow = iso(addDays(TODAY, 1))
+  const revenue = cashBetween(invoices, '0000', tomorrow)
+  const outstanding = invoices.filter((i) => receivable(i) && i.dueOn < tomorrow).reduce((a, i) => a + (i.amount - i.paidAmount), 0)
+  const spend = jobs.reduce((a, m) => a + (m.actualCost ?? 0), 0) + expenses.reduce((a, x) => a + x.amount, 0)
+  /* Nights somebody was there: from arriving, or the agreed start on
+     older records, to leaving or today. */
+  const nights = bookings.filter((b) => b.status !== 'cancelled' && b.start <= iso(TODAY)).reduce((a, b) => {
+    const until = b.departedOn ?? (b.status === 'completed' && b.end ? b.end : iso(TODAY))
+    return a + Math.max(0, daysBetween(b.arrivedOn ?? b.start, until < iso(TODAY) ? until : iso(TODAY)))
+  }, 0)
   const openJobs = jobs.filter((m) => m.status !== 'completed')
 
-  const monthly = useMemo(() => {
-    const out: Array<{ label: string; income: number; costs: number }> = []
-    for (let m = 5; m >= 0; m--) {
-      const ref = new Date(TODAY.getFullYear(), TODAY.getMonth() - m, 1)
-      const key = iso(ref).slice(0, 7)
-      out.push({
-        label: ref.toLocaleDateString('en-GB', { month: 'short' }),
-        income: invoices.filter((i) => i.paidOn?.slice(0, 7) === key).reduce((a, i) => a + i.paidAmount, 0),
-        costs: jobs.filter((j) => j.completedOn?.slice(0, 7) === key).reduce((a, j) => a + (j.actualCost ?? 0), 0),
-      })
-    }
-    return out
-  }, [invoices, jobs])
-
-  const changeStatus = (next: PropertyStatus) => {
-    dispatch({ type: 'set-property-status', id: property.id, status: next })
-    toast({ title: `${property.name} is now ${statusLabel(next).toLowerCase()}`, tone: 'success' })
-  }
+  const settable = property.status === 'maintenance' || property.status === 'inactive' ? property.status : 'available'
+  const changeStatus = (next: string) => save(() => api.setPropertyStatus(property.id, next as typeof property.status), {
+    title: next === 'available' ? `${property.name} is open to let` : next === 'maintenance' ? `${property.name} is under maintenance` : `${property.name} is not being let`,
+  })
 
   const tabs: Array<{ value: Tab; label: string; count?: number }> = [
     { value: 'overview', label: 'Overview' },
@@ -93,22 +112,22 @@ export default function PropertyDetail() {
       <PageHeader
         breadcrumbs={[{ label: 'Properties', to: '/properties' }, { label: property.name }]}
         title={property.name}
-        description={`${property.address.line1}, ${property.address.district}, ${property.address.city} · ${property.code}`}
+        description={`${[property.address.line1, property.address.district, property.address.city].filter(Boolean).filter((x, i, all) => all.indexOf(x) === i).join(', ')} · ${property.code}`}
         actions={
           <>
             {can(state.role, 'edit:properties') && (
               <Select
-                value={property.status}
-                onChange={(e) => changeStatus(e.target.value as PropertyStatus)}
-                aria-label="Change property status"
+                value={settable}
+                onChange={(e) => { void changeStatus(e.target.value) }}
+                aria-label="Whether this property can be let"
                 className="w-auto min-w-[176px]"
               >
-                {(Object.keys(PROPERTY_STATUS_META) as PropertyStatus[]).map((s) => (
-                  <option key={s} value={s}>{statusLabel(s)}</option>
-                ))}
+                <option value="available">Open to let</option>
+                <option value="maintenance">Under maintenance</option>
+                <option value="inactive">Not being let</option>
               </Select>
             )}
-            <Button variant="secondary" icon={<CalendarRange size={15} />}><Link to="/availability">Calendar</Link></Button>
+            {can(state.role, 'view:calendar') && <ButtonLink to="/availability" icon={<CalendarRange size={15} />}>Calendar</ButtonLink>}
             {can(state.role, 'edit:properties') && (
               <>
                 <Button variant="secondary" icon={<Trash2 size={15} />} onClick={() => setRemoving(true)}>Delete</Button>
@@ -139,37 +158,34 @@ export default function PropertyDetail() {
                   <span className="ml-1.5 text-[13px] font-normal opacity-80">{property.mode === 'short_stay' ? '/ night' : '/ month'}</span>
                 </p>
               </div>
-              <Chip className="bg-navy-950/70 text-white backdrop-blur-sm">
-                <Star size={11} className="fill-gold text-gold-text" /> {property.rating.toFixed(1)}
-              </Chip>
             </div>
           </div>
           <div className="grid grid-cols-2 divide-x divide-[rgb(var(--c-border))] border-t border-line sm:grid-cols-4">
             <Fact icon={<BedDouble size={15} />} label="Bedrooms" value={property.bedrooms || '—'} />
-            <Fact icon={<Bath size={15} />} label="Bathrooms" value={property.bathrooms} />
-            <Fact icon={<Maximize2 size={15} />} label="Floor area" value={`${property.sizeSqm} m²`} />
-            <Fact icon={<TrendingUp size={15} />} label="Gross yield" value={`${property.yieldPct}%`} />
+            <Fact icon={<Bath size={15} />} label="Bathrooms" value={property.bathrooms || '—'} />
+            <Fact icon={<Maximize2 size={15} />} label="Floor area" value={property.sizeSqm ? `${property.sizeSqm} m²` : '—'} />
+            <Fact icon={<Users size={15} />} label="Owned by" value={landlord ? <Link to={`/clients/${landlord.id}`} className="hover:text-gold-text">{landlord.name}</Link> : 'Us'} />
           </div>
         </Card>
 
         <div className="flex flex-col gap-4">
           <Card className="card-pad">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">Assigned manager</p>
+            <p className="text-[12.5px] font-medium text-ink-secondary">Assigned manager</p>
             <div className="mt-3 flex items-center gap-3">
               <Avatar name={manager?.name ?? '—'} size={42} tone="navy" />
               <div className="min-w-0">
-                <p className="truncate text-[14px] font-medium text-ink">{manager?.name}</p>
+                <p className="truncate text-[14px] font-medium text-ink">{manager?.name ?? 'Nobody assigned'}</p>
                 <p className="truncate text-[12px] text-ink-muted">{manager?.title}</p>
               </div>
             </div>
             <dl className="mt-4 space-y-2 border-t border-line pt-4 text-[12.5px]">
-              <div className="flex justify-between gap-3"><dt className="text-ink-muted">Email</dt><dd className="truncate text-ink-secondary">{manager?.email}</dd></div>
-              <div className="flex justify-between gap-3"><dt className="text-ink-muted">Direct line</dt><dd className="text-ink-secondary">{manager?.phone}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-ink-muted">Email</dt><dd className="truncate text-ink-secondary">{manager?.email || '—'}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-ink-muted">Direct line</dt><dd className="text-ink-secondary">{manager?.phone || '—'}</dd></div>
             </dl>
           </Card>
 
           <Card className="card-pad flex-1">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">Current position</p>
+            <p className="text-[12.5px] font-medium text-ink-secondary">Current position</p>
             {current && currentClient ? (
               <div className="mt-3">
                 <Link to={`/clients/${currentClient.id}`} className="group flex items-center gap-3">
@@ -187,16 +203,16 @@ export default function PropertyDetail() {
                         <span className="text-ink-secondary">{mediumDate(current.start)} · open-ended</span>
                       </div>
                       <div className="flex justify-between text-[12.5px]">
-                        <span className="text-ink-muted">Payment cycle</span>
-                        <span className="text-ink-secondary">{current.advanceMonths} months in advance</span>
+                        <span className="text-ink-muted">Paid up front</span>
+                        <span className="text-ink-secondary">{current.advanceMonths} month{current.advanceMonths === 1 ? '' : 's'}, then monthly</span>
                       </div>
                       <div className="flex justify-between text-[12.5px]">
                         <span className="text-ink-muted">Notice required</span>
                         <span className="text-ink-secondary">{current.noticeDays} days</span>
                       </div>
-                      <div>
+                      {can(state.role, 'view:payments') && <div>
                         <div className="mb-1.5 flex justify-between text-[12.5px]">
-                          <span className="text-ink-muted">Rent covered to</span>
+                          <span className="text-ink-muted">Rent paid to</span>
                           <span className={cx(rentCovered < 0 ? 'text-status-critical-ink' : 'text-ink-secondary')}>
                             {current.paidThrough ? mediumDate(current.paidThrough) : '—'}
                           </span>
@@ -208,11 +224,12 @@ export default function PropertyDetail() {
                           label="Days of rent remaining before the tenancy lapses"
                         />
                         <p className="mt-1.5 text-[11.5px] text-ink-muted">
-                          {rentCovered < 0
-                            ? `${Math.abs(rentCovered)} days in arrears`
-                            : `${rentCovered} days of rent remaining`}
+                          {!current.paidThrough ? 'The opening advance has not been paid'
+                            : rentCovered < 0
+                              ? `${Math.abs(rentCovered)} day${rentCovered === -1 ? '' : 's'} behind`
+                              : `${rentCovered} day${rentCovered === 1 ? '' : 's'} of rent left`}
                         </p>
-                      </div>
+                      </div>}
                     </>
                   ) : (
                     <>
@@ -244,12 +261,12 @@ export default function PropertyDetail() {
               <div className="mt-3 space-y-3">
                 <p className="text-[13px] leading-relaxed text-ink-secondary">
                   {property.status === 'available'
-                    ? `Vacant and marketed. Available since ${property.availableFrom ? mediumDate(property.availableFrom) : 'recently'}.`
+                    ? property.availableFrom && property.availableFrom <= iso(TODAY) ? `Empty and open to let since ${mediumDate(property.availableFrom)}.` : 'Empty and open to let.'
                     : property.status === 'reserved'
-                      ? 'Reserved: the incoming agreement is signed and awaiting move-in.'
+                      ? 'Reserved. The next tenant has an agreement and has not moved in yet.'
                       : property.status === 'maintenance'
-                        ? 'Off the market while maintenance work completes.'
-                        : 'Currently inactive and excluded from availability.'}
+                        ? 'Off the market while work is done.'
+                        : 'Not being let, so it is left out of availability.'}
                 </p>
                 {property.availableFrom && daysBetween(iso(TODAY), property.availableFrom) > 0 && (
                   <Chip className="bg-gold-soft text-gold-ink">Available from {shortDate(property.availableFrom)}</Chip>
@@ -269,7 +286,8 @@ export default function PropertyDetail() {
         {tab === 'overview' && (
           <div className="grid gap-4 lg:grid-cols-3">
             <Card className="card-pad lg:col-span-2">
-              <h3 className="text-[15px] font-semibold text-ink">Amenities & features</h3>
+              <h3 className="text-[15px] font-semibold text-ink">Amenities</h3>
+              {property.amenities.length === 0 && <p className="mt-2 text-[13px] text-ink-muted">None listed. Add them with Edit.</p>}
               <ul className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {property.amenities.map((a) => (
                   <li key={a} className="flex items-center gap-2 text-[13px] text-ink-secondary">
@@ -281,7 +299,7 @@ export default function PropertyDetail() {
 
               <h3 className="mt-7 text-[15px] font-semibold text-ink">Manager notes</h3>
               <p className="mt-2 rounded-xl border border-line bg-surface-inset/60 p-4 text-[13.5px] leading-relaxed text-ink-secondary">
-                {property.notes}
+                {property.notes || 'Nothing written yet.'}
               </p>
             </Card>
 
@@ -293,7 +311,8 @@ export default function PropertyDetail() {
                   ['Type', { apartment: 'Apartment', house: 'House', villa: 'Villa', serviced: 'Serviced apartment', short_stay: 'Short-stay listing', commercial: 'Commercial' }[property.type]],
                   ['Letting model', property.mode === 'short_stay' ? 'Short stay' : property.mode === 'rental' ? 'Open-ended rental' : 'Fixed-term lease'],
                   ['District', property.address.district],
-                  ['Acquired', mediumDate(property.acquiredOn)],
+                  ['On file since', mediumDate(property.acquiredOn)],
+                  ...(landlord ? [['Management fee', `${property.managementFeePct}% of rent collected`]] : []),
                   ['Documents', `${property.documents.length} on file`],
                   ['Open jobs', String(openJobs.length)],
                 ].map(([k, v]) => (
@@ -325,7 +344,8 @@ export default function PropertyDetail() {
         {tab === 'occupancy' && (
           <div className="grid gap-4 lg:grid-cols-3">
             <Card className="lg:col-span-2">
-              <CardHeader title="Occupancy history" subtitle="Every agreement recorded against this property" />
+              <CardHeader title="Occupancy history" subtitle="Every agreement on this property" />
+              {bookings.length + property.occupancyHistory.length === 0 && <EmptyState icon={<User size={20} />} title="Nobody has lived here yet" body="Agreements opened on this property appear here." />}
               <ol className="mt-4 px-5 pb-5 sm:px-6">
                 {[...bookings.map((b) => ({
                   key: b.id,
@@ -355,15 +375,15 @@ export default function PropertyDetail() {
 
             <Card className="card-pad">
               <h3 className="text-[15px] font-semibold text-ink">Utilisation</h3>
-              <p className="mt-1 text-[12.5px] text-ink-muted">Nights let across all agreements; open-ended rentals counted to today</p>
+              <p className="mt-1 text-[12.5px] text-ink-muted">Nights occupied up to today, across every agreement</p>
               <p className="tnum mt-5 text-[32px] font-semibold leading-none text-ink">
-                {bookings.reduce((a, b) => a + Math.max(0, daysBetween(b.start, b.end ?? iso(TODAY))), 0)}
+                {nights.toLocaleString('en-GB')}
               </p>
-              <p className="mt-1.5 text-[12.5px] text-ink-muted">nights across {bookings.length} agreements</p>
+              <p className="mt-1.5 text-[12.5px] text-ink-muted">nights across {bookings.length} agreement{bookings.length === 1 ? '' : 's'}</p>
               <div className="mt-6 space-y-3 border-t border-line pt-5 text-[13px]">
                 <div className="flex justify-between"><span className="text-ink-muted">Completed</span><span className="tnum text-ink-secondary">{bookings.filter((b) => b.status === 'completed').length}</span></div>
-                <div className="flex justify-between"><span className="text-ink-muted">Live now</span><span className="tnum text-ink-secondary">{bookings.filter((b) => b.status === 'in_progress').length}</span></div>
-                <div className="flex justify-between"><span className="text-ink-muted">Upcoming</span><span className="tnum text-ink-secondary">{bookings.filter((b) => b.status === 'upcoming').length}</span></div>
+                <div className="flex justify-between"><span className="text-ink-muted">Living there now</span><span className="tnum text-ink-secondary">{bookings.filter((b) => b.arrivedOn && !b.departedOn).length}</span></div>
+                <div className="flex justify-between"><span className="text-ink-muted">Still to arrive</span><span className="tnum text-ink-secondary">{bookings.filter((b) => !b.arrivedOn && b.status !== 'cancelled' && b.status !== 'completed').length}</span></div>
               </div>
             </Card>
           </div>
@@ -372,18 +392,18 @@ export default function PropertyDetail() {
         {tab === 'financials' && (
           <div className="grid gap-4">
             <motion.div variants={listVariants} initial="initial" animate="animate" className="grid gap-4 sm:grid-cols-3">
-              <motion.div variants={itemVariants}><MiniStat label="Revenue collected" value={money(revenue)} tone="good" /></motion.div>
-              <motion.div variants={itemVariants}><MiniStat label="Outstanding" value={money(outstanding)} tone={outstanding > 0 ? 'critical' : 'default'} /></motion.div>
-              <motion.div variants={itemVariants}><MiniStat label="Maintenance spend" value={money(spend)} /></motion.div>
+              <motion.div variants={itemVariants}><MiniStat label="Income received" value={money(revenue)} tone="good" /></motion.div>
+              <motion.div variants={itemVariants}><MiniStat label="Owing now" value={money(outstanding)} tone={outstanding > 0 ? 'critical' : 'default'} /></motion.div>
+              <motion.div variants={itemVariants}><MiniStat label="Repairs and expenses" value={money(spend)} /></motion.div>
             </motion.div>
 
             <ChartFrame
-              title="Income against maintenance cost"
-              subtitle="Last six months for this property"
-              legend={[{ label: 'Income', color: VIZ[0] }, { label: 'Maintenance', color: VIZ[4] }]}
+              title="Income against costs"
+              subtitle="Money in and money spent, last six months"
+              legend={[{ label: 'Income', color: VIZ[0] }, { label: 'Costs', color: VIZ[4] }]}
               table={
                 <table className="w-full text-left text-[12.5px]">
-                  <thead className="text-ink-muted"><tr className="border-b border-line"><th className="py-2 pr-4 font-medium">Month</th><th className="py-2 pr-4 text-right font-medium">Income</th><th className="py-2 text-right font-medium">Maintenance</th></tr></thead>
+                  <thead className="text-ink-muted"><tr className="border-b border-line"><th className="py-2 pr-4 font-medium">Month</th><th className="py-2 pr-4 text-right font-medium">Income</th><th className="py-2 text-right font-medium">Costs</th></tr></thead>
                   <tbody className="divide-y divide-[rgb(var(--c-border))]">
                     {monthly.map((m) => (
                       <tr key={m.label}><td className="py-2 pr-4 text-ink-secondary">{m.label}</td><td className="tnum py-2 pr-4 text-right text-ink">{money(m.income)}</td><td className="tnum py-2 text-right text-ink-secondary">{money(m.costs)}</td></tr>
@@ -395,14 +415,15 @@ export default function PropertyDetail() {
               <ColumnChart
                 data={monthly}
                 xKey="label"
-                series={[{ key: 'income', label: 'Income', color: VIZ[0] }, { key: 'costs', label: 'Maintenance', color: VIZ[4] }]}
+                series={[{ key: 'income', label: 'Income', color: VIZ[0] }, { key: 'costs', label: 'Costs', color: VIZ[4] }]}
                 format={(n) => money(n, true)}
                 height={210}
               />
             </ChartFrame>
 
             <Card className="overflow-hidden">
-              <CardHeader title="Invoices" subtitle={`${invoices.length} charges raised against this property`} />
+              <CardHeader title="Charges" subtitle={`${invoices.length} on this property`} />
+              {invoices.length === 0 && <EmptyState icon={<Receipt size={20} />} title="No charges yet" body="Rent and deposits appear here once an agreement is opened." />}
               <div className="scroll-x mt-3">
                 <table className="w-full min-w-[640px] text-left text-[13px]">
                   <thead className="text-ink-muted">
@@ -415,19 +436,26 @@ export default function PropertyDetail() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[rgb(var(--c-border))]">
-                    {invoices.slice(0, 12).map((i) => (
-                      <tr key={i.id} className="transition-colors hover:bg-surface-inset/60">
+                    {page.rows.map((i) => (
+                      <tr key={i.id} {...pressable(() => navigate(`/payments?invoice=${i.id}`), `Open ${i.number}`)} className="cursor-pointer transition-colors hover:bg-surface-inset/60">
                         <td className="px-5 py-3 font-medium text-ink sm:px-6">{i.number}</td>
                         <td className="px-4 py-3 text-ink-secondary">{i.memo}</td>
                         <td className="px-4 py-3 text-ink-secondary">{shortDate(i.dueOn)}</td>
                         <td className="px-4 py-3"><InvoiceChip status={i.status} /></td>
-                        <td className="tnum px-5 py-3 text-right font-semibold text-ink sm:px-6">{money(i.amount)}</td>
+                        <td className="tnum px-5 py-3 text-right font-semibold text-ink sm:px-6">{chargeSign(i.type) < 0 ? '− ' : ''}{money(i.amount)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+                {page.more}
               </div>
             </Card>
+
+            <div className="flex items-center justify-between gap-3 pt-2">
+              <h3 className="text-[15px] font-semibold text-ink">Expenses</h3>
+              {can(state.role, 'edit:payments') && <Button size="sm" variant="secondary" icon={<Plus size={14} />} onClick={() => setSpending(true)}>Record an expense</Button>}
+            </div>
+            <ExpensesView propertyId={property.id} />
           </div>
         )}
 
@@ -440,11 +468,11 @@ export default function PropertyDetail() {
               ) : (
                 <ul className="mt-3 divide-y divide-[rgb(var(--c-border))]">
                   {jobs.map((m) => (
-                    <li key={m.id} className="px-5 py-4 sm:px-6">
+                    <li key={m.id} {...pressable(() => navigate(`/maintenance?job=${m.id}`), `Open ${m.title}`)} className="cursor-pointer px-5 py-4 transition-colors hover:bg-surface-inset/60 sm:px-6">
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="min-w-0">
                           <p className="text-[13.5px] font-medium text-ink">{m.title}</p>
-                          <p className="mt-0.5 text-[12px] text-ink-muted">{m.reference} · {m.vendor} · due {shortDate(m.dueOn)}</p>
+                          <p className="mt-0.5 text-[12px] text-ink-muted">{[m.reference, m.vendor, `due ${shortDate(m.dueOn)}`].filter(Boolean).join(' · ')}</p>
                         </div>
                         <div className="flex shrink-0 flex-wrap items-center gap-2">
                           <PriorityChip priority={m.priority} />
@@ -460,6 +488,7 @@ export default function PropertyDetail() {
 
             <Card className="card-pad">
               <h3 className="text-[15px] font-semibold text-ink">Maintenance notes</h3>
+              {property.maintenanceNotes.length === 0 && <p className="mt-2 text-[13px] text-ink-muted">None on file.</p>}
               <ul className="mt-4 space-y-3">
                 {property.maintenanceNotes.map((n, i) => (
                   <li key={i} className="rounded-xl border border-line bg-surface-inset/60 p-3.5 text-[12.5px] leading-relaxed text-ink-secondary">
@@ -472,31 +501,20 @@ export default function PropertyDetail() {
         )}
 
         {tab === 'documents' && (
-          <Card>
-            <CardHeader title="Documents" subtitle={`${property.documents.length} files on file for this property`} action={<Button size="sm" variant="secondary" icon={<Download size={14} />}>Download all</Button>} />
-            <ul className="mt-3 divide-y divide-[rgb(var(--c-border))]">
-              {property.documents.map((d) => (
-                <li key={d.id} className="flex items-center gap-3 px-5 py-3.5 transition-colors hover:bg-surface-inset/60 sm:px-6">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-inset text-ink-muted"><FileText size={16} /></span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13.5px] font-medium text-ink">{d.name}</span>
-                    <span className="block truncate text-[11.5px] text-ink-muted">{d.category} · {(d.sizeKb / 1024).toFixed(1)} MB · uploaded {mediumDate(d.uploadedAt)} by {d.uploadedBy}</span>
-                  </span>
-                  <Button size="sm" variant="ghost" icon={<Download size={14} />}><span className="sr-only">Download {d.name}</span></Button>
-                </li>
-              ))}
-            </ul>
-          </Card>
+          <Documents owner="properties" id={property.id} documents={property.documents} canEdit={can(state.role, 'edit:properties')} />
         )}
 
         {tab === 'activity' && (
           <Card>
-            <CardHeader title="Activity" subtitle="Everything that has happened on this property, newest first" />
+            <CardHeader title="Activity" subtitle="The latest on this property, newest first" />
             <ol className="mt-4 px-5 pb-6 sm:px-6">
               {[
-                ...jobs.flatMap((j) => j.timeline.map((t) => ({ at: t.at, label: `${t.label} — ${j.title}`, by: t.by, icon: <Wrench size={13} /> }))),
-                ...invoices.filter((i) => i.paidOn).slice(0, 8).map((i) => ({ at: i.paidOn!, label: `Payment received — ${money(i.paidAmount)} against ${i.number}`, by: 'Finance', icon: <Receipt size={13} /> })),
-                ...bookings.slice(0, 6).map((b) => ({ at: b.createdAt, label: `Agreement ${b.reference} created`, by: 'Lettings', icon: <User size={13} /> })),
+                ...jobs.flatMap((j) => j.timeline.map((t) => ({ at: t.at, label: `${t.label}: ${j.title}`, by: t.by, icon: <Wrench size={13} /> }))),
+                ...invoices.flatMap((i) => entriesOf(i).filter((x) => x.method !== 'credit').map((x) => ({
+                  at: x.paidOn, by: x.recordedBy, icon: <Receipt size={13} />,
+                  label: `${money(x.amount)} ${x.kind === 'refund' || i.type === 'credit_note' ? 'returned' : 'received'} on ${i.number}`,
+                }))),
+                ...bookings.map((b) => ({ at: b.createdAt.slice(0, 10), label: `Agreement ${b.reference} opened`, by: '', icon: <User size={13} /> })),
               ]
                 .sort((a, b) => (a.at < b.at ? 1 : -1))
                 .slice(0, 14)
@@ -508,7 +526,7 @@ export default function PropertyDetail() {
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="text-[13px] text-ink">{e.label}</p>
-                      <p className="mt-0.5 text-[11.5px] text-ink-muted">{mediumDate(e.at)} · {e.by}</p>
+                      <p className="mt-0.5 text-[11.5px] text-ink-muted">{[mediumDate(e.at.slice(0, 10)), e.by].filter(Boolean).join(' · ')}</p>
                     </div>
                   </li>
                 ))}
@@ -517,6 +535,7 @@ export default function PropertyDetail() {
         )}
       </motion.div>
 
+      <ExpenseModal open={spending} propertyId={property.id} onClose={() => setSpending(false)} />
       <PropertyFormModal open={editing} onClose={() => setEditing(false)} property={property} />
 
       <ConfirmDelete
@@ -524,22 +543,27 @@ export default function PropertyDetail() {
         onClose={() => setRemoving(false)}
         title="Delete this property"
         subject={bookings.length || invoices.length
-          ? `${property.name} has history on this portfolio — agreements and charges are the record `
-            + 'of what was owed and paid, so it is kept. Mark it inactive to take it out of availability.'
+          ? `${property.name} has agreements and charges, which are the record of what was owed and paid, so it is kept. `
+            + 'Mark it as not being let to take it out of availability.'
           : `${property.name} will be removed from the portfolio.`}
         blockers={[
           bookings.length && `${bookings.length} agreements against this unit`,
           invoices.length && `${invoices.length} charges, paid and outstanding`,
+          expenses.length && `${expenses.length} recorded expense${expenses.length === 1 ? '' : 's'}`,
         ].filter(Boolean) as string[]}
         consequences={[
-          jobs.length && `${jobs.length} maintenance jobs`,
+          jobs.length && `${jobs.length} maintenance job${jobs.length === 1 ? '' : 's'}`,
         ].filter(Boolean) as string[]}
         alternative={property.status === 'inactive' ? undefined : {
-          label: 'Mark inactive',
-          onSelect: () => dispatch({ type: 'set-property-status', id: property.id, status: 'inactive' }),
+          label: 'Stop letting it',
+          onSelect: () => { void changeStatus('inactive') },
         }}
         confirmLabel="Delete property"
-        onConfirm={() => { dispatch({ type: 'delete-property', id: property.id }); navigate('/properties') }}
+        onConfirm={async () => {
+          const ok = await save(() => api.deleteProperty(property.id), { title: `${property.name} deleted` })
+          if (ok) navigate('/properties')
+          return ok
+        }}
       />
     </>
   )

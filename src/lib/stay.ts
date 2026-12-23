@@ -200,6 +200,16 @@ export function dailyRate(
 
 /* ---------------------------- the settlement ----------------------- */
 
+/**
+ * What unused days are still worth giving back: what was charged for them,
+ * less anything already credited over the same days. Rent that was waived
+ * in March must not be refunded again because they left in March.
+ */
+export function creditable(invoices: Invoice[], bookingId: string, w: { from: string; to: string }): number {
+  const credited = invoices.filter((i) => i.bookingId === bookingId && i.type === 'credit_note')
+  return Math.max(0, valueOver(timeCharges(invoices, bookingId), w) - valueOver(credited, w))
+}
+
 export interface Settlement {
   /** The days actually occupied. */
   stay: Window
@@ -262,15 +272,16 @@ export function settleStay(
      figure on the check-out screen a shilling away from the figure on
      the credit note, and a shilling is enough to make somebody wonder
      what else is approximate. */
-  const credit = unused.reduce((a, w) => a + round(valueOver(charges, w)), 0)
+  const credit = unused.reduce((a, w) => a + round(creditable(invoices, booking.id, w)), 0)
   const due = extra.reduce((a, w) => a + round(w.days * rate), 0)
 
   /* Everything on the agreement, not only the charges that buy time — a
      departure is the moment somebody asks whether the account is clear,
      and an unpaid water bill is part of that answer. Credit notes already
-     raised count the other way. */
+     raised count the other way. A deposit nobody paid is not part of it:
+     it secures a stay that is over, so leaving drops it. */
   const outstanding = invoices
-    .filter((i) => i.bookingId === booking.id)
+    .filter((i) => i.bookingId === booking.id && !(booking.departedOn && i.type === 'deposit'))
     .reduce((a, i) => a + chargeSign(i.type) * (i.amount - i.paidAmount), 0)
 
   return {

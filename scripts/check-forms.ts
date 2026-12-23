@@ -86,7 +86,8 @@ class Field {
   }
 }
 
-const floor = advanceFloor('rental')
+check('a rental opens with at least its first month', advanceFloor('rental') === 1)
+const floor = 3
 const months = () => new Field(3, { min: floor })
 
 console.log('\nMonths paid up front — a field with a floor of 3\n')
@@ -221,13 +222,12 @@ check('commit of nothing is the floor', commitNumber('', { min: 3 }) === 3)
 check('commit of nonsense is the floor', commitNumber('-', { min: 3 }) === 3)
 check('clamp is untouched by all this', clampNumber(7, { min: 0, max: 5 }) === 5)
 
-/* And the agreement itself still refuses a rental opened on less than the
-   floor, whatever the field was left showing. The form is a convenience;
-   this is the rule. */
+/* Uganda's Landlord and Tenant Act lets a landlord ask for three months
+   at most. The app used to insist on three at least. */
 {
   const draft = { ...emptyBookingDraft('p1', 'c1'), mode: 'rental' as const, advanceMonths: 1 }
   const booking = newBooking(draft, [])
-  check('a rental is still opened on at least three months', booking.advanceMonths === floor,
+  check('a rental can be opened on one month, as the law allows', booking.advanceMonths === 1,
     `got ${booking.advanceMonths}`)
 }
 

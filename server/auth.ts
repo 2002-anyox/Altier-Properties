@@ -130,46 +130,50 @@ export async function createSession(
  * policies make the same check independently, so a mistake here narrows
  * what is visible rather than widening it.
  */
-export async function readSession(db: Db, token: string | undefined) {
+export async function readSession(db: Db, token: string | undefined): Promise<Viewer | null> {
   if (!token) return null
-  const rows = await db.select({
+  /* Everything about who is asking, in one question. A membership that
+     is not active is no membership, so it is part of the join. */
+  const [row] = await db.select({
     profile: t.profiles,
-    organizationId: t.sessions.organizationId,
     expiresAt: t.sessions.expiresAt,
+    lastSeenAt: t.sessions.lastSeenAt,
+    membership: t.organizationMembers,
+    zone: t.organizations.timezone,
+    subscription: { status: t.subscriptions.status, trialEndsAt: t.subscriptions.trialEndsAt },
   })
     .from(t.sessions)
     .innerJoin(t.profiles, eq(t.profiles.id, t.sessions.profileId))
+    .leftJoin(t.organizationMembers, and(
+      eq(t.organizationMembers.profileId, t.sessions.profileId),
+      eq(t.organizationMembers.organizationId, t.sessions.organizationId),
+      eq(t.organizationMembers.status, 'active'),
+    ))
+    .leftJoin(t.organizations, eq(t.organizations.id, t.organizationMembers.organizationId))
+    .leftJoin(t.subscriptions, eq(t.subscriptions.organizationId, t.organizationMembers.organizationId))
     .where(eq(t.sessions.tokenHash, digest(token)))
 
-  const row = rows[0]
   if (!row) return null
   if (row.expiresAt.getTime() < Date.now()) {
     await db.delete(t.sessions).where(eq(t.sessions.tokenHash, digest(token)))
     return null
   }
-  await db.update(t.sessions)
-    .set({ lastSeenAt: new Date() })
-    .where(eq(t.sessions.tokenHash, digest(token)))
+  /* To the nearest few minutes, which is as closely as anybody asks. */
+  if (Date.now() - row.lastSeenAt.getTime() > SEEN_EVERY_MS) {
+    await db.update(t.sessions)
+      .set({ lastSeenAt: new Date() })
+      .where(eq(t.sessions.tokenHash, digest(token)))
+  }
 
-  const membership = row.organizationId
-    ? (await db.select().from(t.organizationMembers).where(and(
-        eq(t.organizationMembers.profileId, row.profile.id),
-        eq(t.organizationMembers.organizationId, row.organizationId),
-        eq(t.organizationMembers.status, 'active'),
-      )))[0] ?? null
-    : null
-
+  const { profile, membership } = row
   const permissions = membership
     ? new Set((await permissionMatrix(db, membership.organizationId))[membership.role as Role] ?? [])
     : new Set<Permission>()
 
-  const timezone = membership
-    ? (await db.select({ zone: t.organizations.timezone }).from(t.organizations)
-        .where(eq(t.organizations.id, membership.organizationId)))[0]?.zone ?? DEFAULT_TIMEZONE
-    : DEFAULT_TIMEZONE
-
-  return { profile: row.profile, membership, permissions, timezone }
+  return { profile, membership, permissions, timezone: row.zone ?? DEFAULT_TIMEZONE, subscription: row.subscription }
 }
+
+const SEEN_EVERY_MS = 5 * 60_000
 
 export const destroySession = (db: Db, token: string | undefined) =>
   token ? db.delete(t.sessions).where(eq(t.sessions.tokenHash, digest(token))) : Promise.resolve()
@@ -268,6 +272,8 @@ export interface Viewer {
   membership: typeof t.organizationMembers.$inferSelect | null
   /** The workspace's calendar, so a stamped date matches its screen. */
   timezone: string
+  /** Whether the workspace may be changed. Read with the session, on every request. */
+  subscription?: Pick<typeof t.subscriptions.$inferSelect, 'status' | 'trialEndsAt'> | null
   /**
    * What this membership's role reaches in this workspace — the product's
    * defaults with whatever the workspace has changed laid over them.

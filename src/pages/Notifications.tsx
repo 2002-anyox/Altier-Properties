@@ -1,19 +1,22 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
-import { Link } from 'react-router-dom'
 import {
   BellOff, BellRing, CalendarClock, CheckCheck, DoorOpen, FileWarning, Home, Inbox,
   Receipt, Settings2, TriangleAlert, Wrench,
 } from 'lucide-react'
 import { PageHeader } from '../components/layout/PageHeader.js'
 import {
-  Button, Card, CardHeader, Chip, EmptyState, Field, Modal, SearchInput, SegmentedControl,
-  Select, Toggle, cx,
+  Button, ButtonLink, Card, Chip, EmptyState, Field, Modal, SearchInput, SegmentedControl, Select, cx,
+  usePages,
 } from '../components/ui'
+import { api } from '../lib/api.js'
+import { can } from '../lib/rbac.js'
+import { linkFor } from '../lib/notify.js'
 import { useStore } from '../lib/store.js'
+import { useSave } from '../components/forms/useSave.js'
 import { relativeDay, shortDate } from '../lib/format.js'
 import { itemVariants, listVariants } from '../lib/motion.js'
-import type { AppNotification, NotificationKind, NotificationPriority } from '../lib/types.js'
+import type { AppNotification, NotificationKind, NotificationPriority, ReminderSettings } from '../lib/types.js'
 
 const KIND_META: Record<NotificationKind, { label: string; icon: React.ReactNode }> = {
   payment_due: { label: 'Payment due', icon: <Receipt size={15} /> },
@@ -34,16 +37,8 @@ const PRIORITY_META: Record<NotificationPriority, { label: string; chip: string;
   low: { label: 'Low', chip: 'bg-surface-inset text-ink-muted', bar: 'bg-line-strong' },
 }
 
-const ENTITY_LINK: Record<string, (id: string) => string> = {
-  property: (id) => `/properties/${id}`,
-  client: (id) => `/clients/${id}`,
-  invoice: (id) => `/payments?invoice=${id}`,
-  booking: () => '/bookings',
-  maintenance: () => '/maintenance',
-}
-
 export default function Notifications() {
-  const { state, dispatch, toast } = useStore()
+  const { state, markNotifications } = useStore()
   const [read, setRead] = useState<'all' | 'unread' | 'read'>('all')
   const [priority, setPriority] = useState<'all' | NotificationPriority>('all')
   const [kind, setKind] = useState<'all' | NotificationKind>('all')
@@ -64,35 +59,37 @@ export default function Notifications() {
 
   const unread = state.notifications.filter((n) => !n.read).length
   const critical = state.notifications.filter((n) => n.priority === 'critical').length
+  const tunable = can(state.role, 'manage:settings')
+  const page = usePages(rows)
 
   const grouped = useMemo(() => {
     const map = new Map<string, AppNotification[]>()
-    rows.forEach((n) => {
+    page.rows.forEach((n) => {
       const arr = map.get(n.createdAt) ?? []
       arr.push(n)
       map.set(n.createdAt, arr)
     })
     return [...map.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1))
-  }, [rows])
+  }, [page.rows])
 
   return (
     <>
       <PageHeader
         eyebrow="Operations"
-        title="Notification centre"
-        description="Approaching due dates, overdue balances, lease expiries, arrivals, vacancy exposure and maintenance deadlines. Everything that needs a decision, ranked."
+        title="Notifications"
+        description="Rent due, late balances, agreements ending, arrivals, empty units and jobs running late."
         actions={
           <>
-            <Button variant="secondary" icon={<Settings2 size={15} />} onClick={() => setTuning(true)}>
-              <span className="hidden sm:inline">Reminder timing</span>
-            </Button>
+            {tunable && (
+              <Button variant="secondary" icon={<Settings2 size={15} />} onClick={() => setTuning(true)}>Reminder timing</Button>
+            )}
             <Button
               variant="primary"
               icon={<CheckCheck size={15} />}
               disabled={unread === 0}
-              onClick={() => { dispatch({ type: 'mark-all-read' }); toast({ title: 'All notifications marked read', tone: 'success' }) }}
+              onClick={() => { void markNotifications(state.notifications.filter((n) => !n.read).map((n) => n.id), 'read') }}
             >
-              <span className="hidden sm:inline">Mark all read</span>
+              Mark all read
             </Button>
           </>
         }
@@ -108,7 +105,7 @@ export default function Notifications() {
           <span className="absolute inset-y-0 left-0 w-[3px] bg-status-critical" aria-hidden />
           <p className="text-[12.5px] font-medium text-ink-secondary">Critical</p>
           <p className="tnum mt-2 text-[26px] font-semibold leading-none text-status-critical-ink">{critical}</p>
-          <p className="mt-2 text-[12px] text-ink-muted">need action today</p>
+          <p className="mt-2 text-[12px] text-ink-muted">to deal with first</p>
         </motion.div>
         <motion.div variants={itemVariants} className="card card-pad">
           <p className="text-[12.5px] font-medium text-ink-secondary">Reminder lead time</p>
@@ -120,11 +117,11 @@ export default function Notifications() {
       <div className="mb-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <SearchInput value={query} onChange={setQuery} placeholder="Search notifications…" className="min-w-[220px] flex-1" />
-          <Select value={kind} onChange={(e) => setKind(e.target.value as any)} aria-label="Filter by notification type" className="w-auto min-w-[170px]">
+          <Select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)} aria-label="Filter by notification type" className="w-auto min-w-[170px]">
             <option value="all">All types</option>
             {Object.entries(KIND_META).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
           </Select>
-          <Select value={priority} onChange={(e) => setPriority(e.target.value as any)} aria-label="Filter by priority" className="w-auto min-w-[150px]">
+          <Select value={priority} onChange={(e) => setPriority(e.target.value as typeof priority)} aria-label="Filter by priority" className="w-auto min-w-[150px]">
             <option value="all">All priorities</option>
             <option value="critical">Critical</option>
             <option value="high">High</option>
@@ -176,7 +173,7 @@ export default function Notifications() {
                 {items.map((n) => {
                   const meta = KIND_META[n.kind]
                   const pri = PRIORITY_META[n.priority]
-                  const link = n.entity ? ENTITY_LINK[n.entity.type](n.entity.id) : null
+                  const link = n.entity ? linkFor(n.entity) : null
                   return (
                     <motion.li key={n.id} variants={itemVariants} className={cx('relative transition-colors', !n.read && 'bg-gold-soft/25')}>
                       <span className={cx('absolute inset-y-0 left-0 w-[3px]', !n.read ? pri.bar : 'bg-transparent')} aria-hidden />
@@ -194,17 +191,16 @@ export default function Notifications() {
                         </div>
                         <div className="flex shrink-0 flex-wrap items-center gap-2">
                           {link && n.actionLabel && (
-                            <Link to={link} onClick={() => dispatch({ type: 'mark-read', id: n.id })}>
-                              <Button size="sm" variant="secondary">{n.actionLabel}</Button>
-                            </Link>
+                            <ButtonLink size="sm" to={link} onClick={() => { if (!n.read) void markNotifications([n.id], 'read') }}>{n.actionLabel}</ButtonLink>
                           )}
                           <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() => dispatch({ type: n.read ? 'mark-unread' : 'mark-read', id: n.id })}
+                            onClick={() => { void markNotifications([n.id], n.read ? 'unread' : 'read') }}
                           >
                             {n.read ? 'Mark unread' : 'Mark read'}
                           </Button>
+                          <Button size="sm" variant="ghost" onClick={() => { void markNotifications([n.id], 'dismissed') }} aria-label={`Clear: ${n.title}`}>Clear</Button>
                         </div>
                       </div>
                     </motion.li>
@@ -213,82 +209,62 @@ export default function Notifications() {
               </motion.ul>
             </Card>
           ))}
+          {page.more}
         </div>
       )}
 
-      <ReminderModal open={tuning} onClose={() => setTuning(false)} />
+      {tunable && <ReminderModal open={tuning} onClose={() => setTuning(false)} />}
     </>
   )
 }
 
+const LEADS: Array<{ key: keyof ReminderSettings; label: string; hint: string; unit: 'days' | 'hours'; options: number[] }> = [
+  { key: 'rentDueLeadDays', label: 'Rent due', hint: 'Before a charge falls due.', unit: 'days', options: [1, 3, 5, 7, 10, 14] },
+  { key: 'leaseExpiryLeadDays', label: 'Agreement ending', hint: 'Time to renew or find the next tenant.', unit: 'days', options: [30, 45, 60, 90, 120] },
+  { key: 'checkInLeadHours', label: 'Arrival', hint: 'Before somebody is due to move in.', unit: 'hours', options: [6, 12, 24, 48, 72] },
+  { key: 'vacancyAlertDays', label: 'Empty unit', hint: 'Once a unit has been empty this long.', unit: 'days', options: [7, 14, 21, 30, 45] },
+  { key: 'maintenanceLeadDays', label: 'Job due', hint: 'Before a repair reaches its target date.', unit: 'days', options: [1, 2, 3, 5, 7] },
+]
+
 export function ReminderModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { state, dispatch, toast } = useStore()
-  const r = state.reminders
-  const set = (patch: Partial<typeof r>) => dispatch({ type: 'update-reminders', reminders: patch })
+  const { state } = useStore()
+  const { busy, run } = useSave()
+  const [draft, setDraft] = useState(state.reminders)
+  /* Start from what is saved each time it opens, not from a change that
+     was abandoned last time. */
+  useEffect(() => { if (open) setDraft(state.reminders) }, [open])
+  const changed = LEADS.some(({ key }) => draft[key] !== state.reminders[key])
 
   return (
     <Modal
       open={open}
       onClose={onClose}
       title="Reminder timing"
-      subtitle="Change how far ahead Altier warns you. Notifications rebuild immediately."
-      footer={<Button variant="primary" onClick={() => { onClose(); toast({ title: 'Reminder settings saved', tone: 'success' }) }}>Done</Button>}
+      subtitle="How early each alert appears, for everyone in this workspace."
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            disabled={busy || !changed}
+            onClick={async () => { if (await run(() => api.updateReminders({ ...draft }), { title: 'Reminder timing saved' })) onClose() }}
+          >
+            {busy ? 'Saving…' : 'Save'}
+          </Button>
+        </>
+      }
     >
-      <div className="grid gap-4">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Rent due warning" id="rem-rent" hint="Days before a charge falls due.">
-            <Select id="rem-rent" value={r.rentDueLeadDays} onChange={(e) => set({ rentDueLeadDays: Number(e.target.value) })}>
-              {[1, 3, 5, 7, 10, 14].map((d) => <option key={d} value={d}>{d} days</option>)}
+      <div className="grid gap-4 sm:grid-cols-2">
+        {LEADS.map(({ key, label, hint, unit, options }) => (
+          <Field key={key} label={label} id={`rem-${key}`} hint={hint}>
+            <Select id={`rem-${key}`} value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: Number(e.target.value) })}>
+              {/* Whatever is saved stays choosable, even off the usual steps. */}
+              {[...new Set([...options, state.reminders[key]])].sort((a, b) => a - b).map((n) => (
+                <option key={n} value={n}>{n} {n === 1 ? unit.slice(0, -1) : unit}</option>
+              ))}
             </Select>
           </Field>
-          <Field label="Lease expiry warning" id="rem-lease" hint="Time to decide on renewal or re-marketing.">
-            <Select id="rem-lease" value={r.leaseExpiryLeadDays} onChange={(e) => set({ leaseExpiryLeadDays: Number(e.target.value) })}>
-              {[30, 45, 60, 90, 120].map((d) => <option key={d} value={d}>{d} days</option>)}
-            </Select>
-          </Field>
-          <Field label="Check-in reminder" id="rem-checkin">
-            <Select id="rem-checkin" value={r.checkInLeadHours} onChange={(e) => set({ checkInLeadHours: Number(e.target.value) })}>
-              {[6, 12, 24, 48, 72].map((h) => <option key={h} value={h}>{h} hours</option>)}
-            </Select>
-          </Field>
-          <Field label="Vacancy alert after" id="rem-vac" hint="Flags empty units losing revenue.">
-            <Select id="rem-vac" value={r.vacancyAlertDays} onChange={(e) => set({ vacancyAlertDays: Number(e.target.value) })}>
-              {[7, 14, 21, 30, 45].map((d) => <option key={d} value={d}>{d} days</option>)}
-            </Select>
-          </Field>
-        </div>
-
-        <div className="rounded-xl border border-line p-4">
-          <p className="text-[12.5px] font-semibold text-ink">Delivery channels</p>
-          <ul className="mt-3 space-y-3">
-            {([
-              ['inApp', 'In-app notification centre'],
-              ['email', 'Email digest to the assigned manager'],
-              ['sms', 'SMS for critical alerts only'],
-              ['push', 'Mobile push'],
-            ] as const).map(([key, label]) => (
-              <li key={key} className="flex items-center justify-between gap-4">
-                <span className="text-[13px] text-ink-secondary">{label}</span>
-                <Toggle checked={r.channels[key]} onChange={(v) => set({ channels: { ...r.channels, [key]: v } })} label={label} />
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        <div className="rounded-xl border border-line p-4">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="text-[12.5px] font-semibold text-ink">Quiet hours</p>
-              <p className="mt-0.5 text-[11.5px] text-ink-muted">Non-critical alerts are held until morning.</p>
-            </div>
-            <Toggle checked={r.quietHours.enabled} onChange={(v) => set({ quietHours: { ...r.quietHours, enabled: v } })} label="Quiet hours" />
-          </div>
-          {r.quietHours.enabled && (
-            <p className="mt-3 text-[12px] text-ink-secondary">
-              Currently {r.quietHours.from} – {r.quietHours.to}. Critical overdue and safety alerts still come through.
-            </p>
-          )}
-        </div>
+        ))}
       </div>
     </Modal>
   )

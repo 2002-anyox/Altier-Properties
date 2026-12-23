@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { UserPlus } from 'lucide-react'
 import { Button, Field, Input, Modal, Select } from '../ui'
+import { useSave } from './useSave.js'
 import { useStore } from '../../lib/store.js'
 import { api } from '../../lib/api.js'
 import {
@@ -12,7 +13,8 @@ import type { Role, TeamMember } from '../../lib/types.js'
 export function MemberFormModal({
   open, onClose, member,
 }: { open: boolean; onClose: () => void; member?: TeamMember }) {
-  const { state, dispatch, toast } = useStore()
+  const { state, toast } = useStore()
+  const { busy, run } = useSave()
   const isOwner = state.role === 'owner'
   const editing = !!member
   const live = state.source === 'database'
@@ -26,7 +28,8 @@ export function MemberFormModal({
     setDraft(member ? memberDraftFrom(member) : emptyMemberDraft())
     setPassword('')
     setPasswordError(null)
-  }, [open, member])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, member?.id])
 
   const set = <K extends keyof MemberDraft>(key: K, value: MemberDraft[K]) =>
     setDraft((d) => ({ ...d, [key]: value }))
@@ -39,18 +42,17 @@ export function MemberFormModal({
       setPasswordError('A password needs at least 10 characters.')
       return
     }
+    let ok: boolean
     if (member) {
-      dispatch({ type: 'update-member', member: editMember(member, draft) })
-      toast({ title: 'Team member updated', body: `${draft.name.trim()} saved.`, tone: 'success' })
+      ok = await run(() => api.updateMember(editMember(member, draft)), { title: 'Team member updated', body: draft.name.trim() })
     } else {
       const created = newMember(draft)
-      dispatch({ type: 'add-member', member: created, password: password || undefined })
-      toast({
+      ok = await run(() => api.addMember(created, password || undefined), {
         title: 'Team member added',
         body: `${created.name} joins as ${roleLabel(created.role).toLowerCase()}.`,
-        tone: 'success',
       })
     }
+    if (!ok) return
 
     /* Replacing an existing member's password is its own endpoint: it
        revokes their sessions, which creating an account does not. */
@@ -76,8 +78,8 @@ export function MemberFormModal({
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" icon={<UserPlus size={14} />} onClick={() => { void submit() }} disabled={!nameGiven}>
-            {editing ? 'Save changes' : 'Add to team'}
+          <Button variant="primary" icon={<UserPlus size={14} />} onClick={() => { void submit() }} disabled={!nameGiven || busy}>
+            {busy ? 'Saving…' : editing ? 'Save changes' : 'Add to team'}
           </Button>
         </>
       }
@@ -129,7 +131,7 @@ export function MemberFormModal({
                 ? 'Setting one here replaces whatever they had and signs out every device they were using.'
                 : 'Without one they exist on the team but cannot sign in. You can set it later.'}
             </p>
-            <Field label={editing ? 'New password' : 'Initial password'} id="mf-password" hint="At least 10 characters. Tell them out of band, and ask them to change it.">
+            <Field label={editing ? 'New password' : 'Initial password'} id="mf-password" hint="At least 10 characters. Tell them in person or by phone, and ask them to change it.">
               <Input
                 id="mf-password" type="password" autoComplete="new-password"
                 value={password} onChange={(e) => setPassword(e.target.value)}
@@ -143,9 +145,8 @@ export function MemberFormModal({
         )}
 
         <p className="rounded-xl border border-line bg-surface-inset/50 p-3 text-[12px] leading-relaxed text-ink-muted">
-          The server enforces this role, not just the interface: a permission it does
-          not hold is refused there too, and the database narrows what their queries
-          return on top of that.
+          They can only see and change what this role allows. Settings has
+          what each role allows.
         </p>
       </div>
     </Modal>

@@ -312,9 +312,8 @@ instance, and the unpooled endpoint runs out of them.
 **2. Create the schema.** Two ways, whichever suits.
 
 *Nothing installed:* open the database's SQL editor, paste
-[`docs/setup.sql`](docs/setup.sql) and run it. That creates the schema and the
-one row the app cannot start without, the reminder settings. No people, no
-properties, no charges. It refuses to run twice, and it records the migrations
+[`docs/setup.sql`](docs/setup.sql) and run it. That creates the schema and
+nothing else: no people, no properties, no charges. It refuses to run twice, and it records the migrations
 as applied so a later `db:migrate` is a no-op.
 
 *Upgrading a database that already exists*, one that was set up before a
@@ -459,7 +458,7 @@ against. The fixture is dated relative to today, so due dates, arrivals and arre
 ```bash
 npm run db:generate   # regenerate migrations after changing the schema
 npm run db:migrate    # apply pending migrations
-npm run db:init       # empty portfolio: reminder settings only
+npm run db:init       # apply migrations and say whether a workspace exists
 npm run db:seed       # development only: truncate and load samples
 npm run db:check      # migrate, seed, then verify the round trip
 npm run smoke:api     # boot the API and exercise reads, writes and error paths
