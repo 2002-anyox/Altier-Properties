@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Building2 } from 'lucide-react'
 import {
-  Button, Checkbox, Field, Input, Modal, NumberInput, PROPERTY_STATUS_META, Select, Textarea,
+  Button, Checkbox, Field, Input, Modal, NumberInput, Select, Textarea,
 } from '../ui'
 import { useStore } from '../../lib/store.js'
+import { api } from '../../lib/api.js'
+import { useSave } from './useSave.js'
 import {
   AMENITY_CHOICES, editProperty, emptyPropertyDraft, newProperty, propertyDraftFrom,
   type PropertyDraft,
@@ -11,6 +13,11 @@ import {
 import { BASE_CURRENCY } from '../../lib/money.js'
 import { PinPicker } from '../PropertyMap.js'
 import type { Property, PropertyStatus, PropertyType, TenancyMode } from '../../lib/types.js'
+
+/* What a person decides. Occupied and reserved are read off the agreements. */
+const STATUSES: Array<[PropertyStatus, string]> = [
+  ['available', 'Open to let'], ['maintenance', 'Under maintenance'], ['inactive', 'Not being let'],
+]
 
 const TYPES: Array<[PropertyType, string]> = [
   ['apartment', 'Apartment'],
@@ -35,7 +42,8 @@ const MODES: Array<[TenancyMode, string, string]> = [
 export function PropertyFormModal({
   open, onClose, property,
 }: { open: boolean; onClose: () => void; property?: Property }) {
-  const { state, dispatch, toast } = useStore()
+  const { state } = useStore()
+  const { busy, run } = useSave()
   const editing = !!property
   const [draft, setDraft] = useState<PropertyDraft>(() =>
     property ? propertyDraftFrom(property) : emptyPropertyDraft(state.currentUserId))
@@ -43,7 +51,10 @@ export function PropertyFormModal({
   /* Reopening for a different record must not show the last one's values. */
   useEffect(() => {
     if (open) setDraft(property ? propertyDraftFrom(property) : emptyPropertyDraft(state.currentUserId))
-  }, [open, property, state.currentUserId])
+    /* Only when the form opens. A refresh arriving in the background must
+       not wipe out what somebody is halfway through typing. */
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, property?.id])
 
   const set = <K extends keyof PropertyDraft>(key: K, value: PropertyDraft[K]) =>
     setDraft((d) => ({ ...d, [key]: value }))
@@ -51,21 +62,21 @@ export function PropertyFormModal({
   const nameGiven = draft.name.trim().length > 0
   const rateLabel = draft.mode === 'short_stay' ? 'Nightly rate' : 'Monthly rent'
 
-  const submit = () => {
+  const landlords = state.clients.filter((c) => c.kind === 'owner' || c.id === draft.landlordId)
+
+  const submit = async () => {
     if (!nameGiven) return
+    let ok: boolean
     if (property) {
-      dispatch({ type: 'update-property', property: editProperty(property, draft) })
-      toast({ title: 'Property updated', body: `${draft.name.trim()} saved.`, tone: 'success' })
+      ok = await run(() => api.updateProperty(editProperty(property, draft)), { title: 'Property updated', body: draft.name.trim() })
     } else {
       const created = newProperty(draft, state.properties)
-      dispatch({ type: 'add-property', property: created })
-      toast({
+      ok = await run(() => api.addProperty(created), (p) => ({
         title: 'Property added',
-        body: `${created.name} joins the portfolio as ${created.code}.`,
-        tone: 'success',
-      })
+        body: `${created.name} joins the portfolio as ${p.properties.find((x) => x.id === created.id)?.code ?? created.code}.`,
+      }))
     }
-    onClose()
+    if (ok) onClose()
   }
 
   return (
@@ -80,8 +91,8 @@ export function PropertyFormModal({
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" icon={<Building2 size={14} />} onClick={submit} disabled={!nameGiven}>
-            {editing ? 'Save changes' : 'Add property'}
+          <Button variant="primary" icon={<Building2 size={14} />} onClick={() => { void submit() }} disabled={!nameGiven || busy}>
+            {busy ? 'Saving…' : editing ? 'Save changes' : 'Add property'}
           </Button>
         </>
       }
@@ -101,11 +112,9 @@ export function PropertyFormModal({
               {TYPES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
             </Select>
           </Field>
-          <Field label="Status" id="pf-status">
-            <Select id="pf-status" value={draft.status} onChange={(e) => set('status', e.target.value as PropertyStatus)}>
-              {(Object.keys(PROPERTY_STATUS_META) as PropertyStatus[]).map((s) => (
-                <option key={s} value={s}>{PROPERTY_STATUS_META[s].label}</option>
-              ))}
+          <Field label="Status" id="pf-status" hint="Occupied and reserved follow the agreements.">
+            <Select id="pf-status" value={draft.status === 'maintenance' || draft.status === 'inactive' ? draft.status : 'available'} onChange={(e) => set('status', e.target.value as PropertyStatus)}>
+              {STATUSES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
             </Select>
           </Field>
         </div>
@@ -165,10 +174,28 @@ export function PropertyFormModal({
           </Field>
           <Field label="Assigned manager" id="pf-manager">
             <Select id="pf-manager" value={draft.managerId} onChange={(e) => set('managerId', e.target.value)}>
-              {state.team.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              {state.team.filter((m) => m.role !== 'tenant' && m.role !== 'accountant').map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </Select>
           </Field>
         </div>
+
+        <fieldset className="grid gap-4 rounded-2xl border border-line p-4 sm:grid-cols-2">
+          <legend className="px-1.5 text-[12px] font-semibold uppercase tracking-[0.1em] text-ink-muted">Owner</legend>
+          <Field
+            label="Who owns it" id="pf-landlord"
+            hint={landlords.length ? 'Leave as yourselves if you own it.' : 'To manage a unit for somebody, add them under Clients as an owner first.'}
+          >
+            <Select id="pf-landlord" value={draft.landlordId} onChange={(e) => set('landlordId', e.target.value)}>
+              <option value="">Ourselves</option>
+              {landlords.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </Select>
+          </Field>
+          {draft.landlordId && (
+            <Field label="Management fee" id="pf-fee" hint="Taken from the rent collected, on their statement.">
+              <NumberInput id="pf-fee" min={0} max={100} suffix="%" value={draft.managementFeePct} onChange={(v) => set('managementFeePct', v)} />
+            </Field>
+          )}
+        </fieldset>
 
         {draft.status === 'available' && (
           <Field label="Available from" id="pf-available" hint="Drives the “becoming available” views.">

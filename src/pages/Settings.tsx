@@ -1,31 +1,32 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
 import {
-  Check, Coins, Globe2, KeyRound, Laptop, Link2, Moon, Palette, RotateCcw, ShieldCheck, Sun,
-  Unlink, Users2,
+  Building2, Check, Coins, Globe2, KeyRound, Laptop, Link2, Moon, Palette, RotateCcw, ShieldCheck, Sun, Unlink,
 } from 'lucide-react'
 import { PageHeader } from '../components/layout/PageHeader.js'
 import {
-  Avatar, Button, Card, CardHeader, Chip, Field, Input, Select, Tabs, Toggle, cx,
+  Avatar, Button, Card, CardHeader, Chip, Field, Input, Select, Tabs, Textarea, cx,
 } from '../components/ui'
 import { ReminderModal } from './Notifications.js'
 import { SsoButtons, useSsoProviders } from '../components/auth/SsoButtons.js'
 import { currentMember, useStore } from '../lib/store.js'
-import { auth } from '../lib/api.js'
+import { api, auth } from '../lib/api.js'
+import { useSave } from '../components/forms/useSave.js'
 import {
   DEFAULT_PERMISSIONS, STAFF_ROLE_OPTIONS, can, isLocked, roleLabel, type Permission,
 } from '../lib/rbac.js'
 import { mediumDate, money, num } from '../lib/format.js'
-import { BASE_CURRENCY, CURRENCIES, REGIONS, currencyDef, regionDef } from '../lib/money.js'
+import { BASE_CURRENCY, CURRENCIES, REGIONS, currencyDef } from '../lib/money.js'
 import { LANGUAGES, type Language } from '../lib/strings.js'
 import type { Role } from '../lib/types.js'
 
-type Tab = 'profile' | 'localisation' | 'roles' | 'reminders' | 'appearance'
+type Tab = 'profile' | 'business' | 'localisation' | 'roles' | 'reminders' | 'appearance'
 
 const PERMISSION_ROWS: Array<{ label: string; permission: Permission }> = [
   { label: 'View dashboard', permission: 'view:dashboard' },
   { label: 'View properties', permission: 'view:properties' },
   { label: 'Edit properties', permission: 'edit:properties' },
+  { label: 'View availability', permission: 'view:calendar' },
   { label: 'View bookings & leases', permission: 'view:bookings' },
   { label: 'Edit bookings & leases', permission: 'edit:bookings' },
   { label: 'View clients', permission: 'view:clients' },
@@ -37,16 +38,18 @@ const PERMISSION_ROWS: Array<{ label: string; permission: Permission }> = [
   { label: 'View financial figures', permission: 'view:financials' },
   { label: 'View reports', permission: 'view:reports' },
   { label: 'Manage team', permission: 'manage:team' },
+  { label: 'Change reminder timing', permission: 'manage:settings' },
 ]
 
 export default function Settings() {
-  const { state, dispatch, theme, themeChoice, setThemeChoice, toast, refreshAccount } = useStore()
+  const { state, dispatch, theme, themeChoice, setThemeChoice, toast, refreshAccount, resetPermissions } = useStore()
+
   const ssoProviders = useSsoProviders()
   const [unlinking, setUnlinking] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('profile')
   const [tuning, setTuning] = useState(false)
+  const tunable = can(state.role, 'manage:settings')
   const me = currentMember(state)
-  const live = state.source === 'database'
   /* Only an owner rewrites the matrix; everybody else reads it. The
      server refuses the write either way — this decides what is drawn. */
   const editable = state.role === 'owner'
@@ -67,7 +70,7 @@ export default function Settings() {
       <PageHeader
         eyebrow="Insight"
         title="Settings"
-        description="Your profile, what each role can reach, how reminders are timed, and how Altier looks. The team itself lives under Team & access."
+        description="Your details, your business, what each role can do, and when reminders appear."
       />
 
       <Tabs<Tab>
@@ -76,6 +79,7 @@ export default function Settings() {
         onChange={setTab}
         tabs={[
           { value: 'profile', label: 'Profile' },
+          ...(editable ? [{ value: 'business' as Tab, label: 'Business' }] : []),
           { value: 'localisation', label: 'Region & currency' },
           { value: 'roles', label: 'Roles & access' },
           { value: 'reminders', label: 'Reminders' },
@@ -98,8 +102,8 @@ export default function Settings() {
                 </h3>
                 <p className="mt-2 max-w-xl text-[13px] leading-relaxed text-ink-secondary">
                   {state.hasPassword
-                    ? 'Changing it signs out every other device, which is usually the point of changing it.'
-                    : 'You sign in with a linked account and have no password yet. Setting one gives you a second way in, for the day a provider is unreachable.'}
+                    ? 'Changing it signs out every other device.'
+                    : 'You sign in with a linked account and have no password yet. Setting one gives you a second way in.'}
                 </p>
                 <div className="mt-5 grid gap-4 sm:grid-cols-2">
                   {state.hasPassword && (
@@ -148,7 +152,7 @@ export default function Settings() {
                   <Link2 size={16} className="text-gold-text" /> Linked sign-in accounts
                 </h3>
                 <p className="mt-2 max-w-xl text-[13px] leading-relaxed text-ink-secondary">
-                  A linked account is another way into <em>this</em> account — it never creates a
+                  A linked account is another way into <em>this</em> account. It never creates a
                   new one. Linking works when the address on the provider matches the email on your
                   Altier profile.
                 </p>
@@ -233,7 +237,7 @@ export default function Settings() {
                 </div>
               </div>
               <dl className="mt-5 space-y-3 border-t border-line pt-4 text-[12.5px]">
-                <div className="flex justify-between gap-3"><dt className="text-ink-muted">With Altier since</dt><dd className="text-ink-secondary">{mediumDate(me.since)}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-ink-muted">Joined</dt><dd className="text-ink-secondary">{mediumDate(me.since)}</dd></div>
                 <div className="flex justify-between gap-3">
                   <dt className="text-ink-muted">{state.role === 'owner' ? 'Properties overseen' : 'Properties managed'}</dt>
                   <dd className="text-ink-secondary">
@@ -243,38 +247,12 @@ export default function Settings() {
                   </dd>
                 </div>
                 <div className="flex justify-between gap-3"><dt className="text-ink-muted">Access level</dt><dd className="text-ink-secondary">{roleLabel(state.role)}</dd></div>
-                <div className="flex items-center justify-between gap-3">
-                  <dt className="text-ink-muted">Data source</dt>
-                  <dd>
-                    {live
-                      ? <Chip className="bg-status-good-soft text-status-good-ink" dot="bg-status-good">Live database</Chip>
-                      : <Chip className="bg-status-critical-soft text-status-critical-ink" dot="bg-status-critical">Not connected</Chip>}
-                  </dd>
-                </div>
               </dl>
-              <p className="mt-4 text-[12px] leading-relaxed text-ink-muted">
-                Changes are written to the database and shared with everyone on this
-                portfolio. Nothing on this screen is stored anywhere else.
-              </p>
-              <Button
-                variant="secondary"
-                block
-                className="mt-4"
-                icon={<RotateCcw size={14} />}
-                onClick={() => {
-                  dispatch({ type: 'reset' })
-                  toast({
-                    title: 'Reloaded',
-                    body: 'The portfolio has been re-read from the database.',
-                    tone: 'default',
-                  })
-                }}
-              >
-                Reload from database
-              </Button>
             </Card>
           </div>
         )}
+
+        {tab === 'business' && editable && <BusinessForm />}
 
         {tab === 'localisation' && (
           <div className="grid gap-4 lg:grid-cols-3">
@@ -283,8 +261,8 @@ export default function Settings() {
                 <Globe2 size={16} className="text-gold-text" /> Where you operate
               </h3>
               <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-ink-secondary">
-                Region sets how dates and numbers are written; currency sets what every amount is shown in.
-                Choosing a region moves the currency with it, and you can override the currency afterwards.
+                Region sets how dates and numbers are written. Currency sets what amounts are shown in on this
+                device. Choosing a region changes the currency too, and you can change it back.
               </p>
 
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
@@ -294,20 +272,18 @@ export default function Settings() {
                     value={state.locale}
                     onChange={(e) => {
                       dispatch({ type: 'set-region', locale: e.target.value })
-                      toast({ title: `Region set to ${regionDef(e.target.value).label}`, tone: 'success' })
                     }}
                   >
                     {REGIONS.map((r) => <option key={r.locale} value={r.locale}>{r.label}</option>)}
                   </Select>
                 </Field>
 
-                <Field label="Currency" id="set-currency" hint="Every figure in the platform is shown in this currency.">
+                <Field label="Currency" id="set-currency" hint="Only changes what you see. Records stay in shillings.">
                   <Select
                     id="set-currency"
                     value={state.currency}
                     onChange={(e) => {
                       dispatch({ type: 'set-currency', currency: e.target.value })
-                      toast({ title: `Amounts now shown in ${currencyDef(e.target.value).label}`, tone: 'success' })
                     }}
                   >
                     {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code} · {c.label}</option>)}
@@ -320,23 +296,22 @@ export default function Settings() {
                     value={state.language}
                     onChange={(e) => {
                       dispatch({ type: 'set-language', language: e.target.value as Language })
-                      toast({ title: `Interface language changed`, tone: 'success' })
                     }}
                   >
-                    {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.native} — {l.coverage.toLowerCase()}</option>)}
+                    {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.native} ({l.coverage.toLowerCase()})</option>)}
                   </Select>
                 </Field>
               </div>
 
               <div className="mt-6 rounded-xl border border-line bg-surface-inset/60 p-4">
-                <p className="text-[12px] font-semibold uppercase tracking-[0.1em] text-ink-muted">How it will read</p>
+                <p className="text-[13px] font-medium text-ink">How it will look</p>
                 <dl className="mt-3 grid gap-3 text-[13px] sm:grid-cols-3">
                   <div>
                     <dt className="text-ink-muted">Monthly rent</dt>
                     <dd className="tnum mt-0.5 text-[15px] font-semibold text-ink">{money(3_500_000)}</dd>
                   </div>
                   <div>
-                    <dt className="text-ink-muted">Portfolio revenue</dt>
+                    <dt className="text-ink-muted">A large total</dt>
                     <dd className="tnum mt-0.5 text-[15px] font-semibold text-ink">{money(842_000_000, true)}</dd>
                   </div>
                   <div>
@@ -352,12 +327,11 @@ export default function Settings() {
                 <Coins size={16} className="text-gold-text" /> Conversion
               </h3>
               <p className="mt-2 text-[13px] leading-relaxed text-ink-secondary">
-                The portfolio is priced in Ugandan shillings. Amounts are converted for display only —
-                switching currency never rewrites a stored figure.
+                Everything is recorded in Ugandan shillings. Choosing another currency only changes what you see.
               </p>
               <dl className="mt-4 space-y-2.5 border-t border-line pt-4 text-[13px]">
                 <div className="flex justify-between gap-3">
-                  <dt className="text-ink-muted">Base currency</dt>
+                  <dt className="text-ink-muted">Recorded in</dt>
                   <dd className="text-ink-secondary">{BASE_CURRENCY}</dd>
                 </div>
                 <div className="flex justify-between gap-3">
@@ -368,16 +342,17 @@ export default function Settings() {
                   <dt className="text-ink-muted">Rate applied</dt>
                   <dd className="tnum text-ink-secondary">
                     {state.currency === BASE_CURRENCY
-                      ? 'None — shown as held'
+                      ? 'None needed'
                       : `1 ${state.currency} = ${num(currencyDef(state.currency).ugxPerUnit, currencyDef(state.currency).ugxPerUnit < 10 ? 2 : 0)} UGX`}
                   </dd>
                 </div>
               </dl>
-              <p className="mt-4 rounded-lg border border-gold/40 bg-gold-soft/40 p-3 text-[11.5px] leading-relaxed text-gold-ink">
-                These conversion rates are fixed in the build, not fetched. A deployment that
-                bills in more than one currency should read them from a rates provider and
-                stamp each invoice with the rate used when it was raised, so historic figures never drift.
-              </p>
+              {state.currency !== BASE_CURRENCY && (
+                <p className="mt-4 rounded-lg border border-gold/40 bg-gold-soft/40 p-3 text-[12px] leading-relaxed text-gold-ink">
+                  This is a fixed rate built into Altier, not today's market rate. Use it as a guide, and
+                  bill, receipt and report in shillings.
+                </p>
+              )}
             </Card>
           </div>
         )}
@@ -385,12 +360,9 @@ export default function Settings() {
         {tab === 'roles' && (
           <div className="grid gap-4">
             <Card className="card-pad">
-              <h3 className="flex items-center gap-2 text-[15px] font-semibold text-ink"><ShieldCheck size={16} className="text-gold-text" /> Role-based access</h3>
+              <h3 className="flex items-center gap-2 text-[15px] font-semibold text-ink"><ShieldCheck size={16} className="text-gold-text" /> What each role can do</h3>
               <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-ink-secondary">
-                Your role comes from your account. The server enforces the same matrix it
-                draws below, so a permission you do not hold is refused there and not
-                simply hidden here — and the database narrows what a query returns on top
-                of that.
+                Your role decides what you can see and change. An owner can adjust what each role is allowed to do.
               </p>
               <p className="mt-4 inline-flex items-center gap-2 rounded-xl border border-line bg-surface-inset/60 px-3.5 py-2.5 text-[13px] text-ink-secondary">
                 Signed in as <span className="font-medium text-ink">{state.member?.name}</span>
@@ -400,7 +372,7 @@ export default function Settings() {
 
             <Card className="overflow-hidden">
               <CardHeader
-                title="Permission matrix"
+                title="Permissions"
                 subtitle={editable
                   ? 'What each role can see and do here. Press a box to change it.'
                   : 'What each role can see and do here.'}
@@ -409,10 +381,7 @@ export default function Settings() {
                     size="sm"
                     variant="secondary"
                     icon={<RotateCcw size={13} />}
-                    onClick={() => {
-                      dispatch({ type: 'reset-permissions' })
-                      toast({ title: 'Back to the defaults', body: 'Every role reaches what it started with.', tone: 'default' })
-                    }}
+                    onClick={() => { void resetPermissions() }}
                   >
                     Reset all
                   </Button>
@@ -422,7 +391,7 @@ export default function Settings() {
                 <table className="w-full min-w-[680px] text-left text-[13px]">
                   <thead className="text-ink-muted">
                     <tr className="border-y border-line bg-surface-inset/50">
-                      <th scope="col" className="px-5 py-2.5 font-medium sm:px-6">Capability</th>
+                      <th scope="col" className="px-5 py-2.5 font-medium sm:px-6">Permission</th>
                       {STAFF_ROLE_OPTIONS.map((r) => (
                         <th key={r.id} scope="col" className="px-4 py-2.5 text-center font-medium">{r.label}</th>
                       ))}
@@ -450,9 +419,7 @@ export default function Settings() {
               </div>
               <p className="border-t border-line px-5 py-3 text-[12px] leading-relaxed text-ink-muted sm:px-6">
                 {editable
-                  ? 'The server holds people to this too, not only the interface — a role that '
-                    + 'loses a permission here is refused it there as well. An owner keeps team and '
-                    + 'settings access, which is the door back to this screen.'
+                  ? 'A change applies the next time that person does something. Owners always keep team and settings access.'
                   : 'Only an owner can change these.'}
               </p>
             </Card>
@@ -460,72 +427,39 @@ export default function Settings() {
         )}
 
         {tab === 'reminders' && (
-          <div className="grid gap-4 lg:grid-cols-3">
-            <Card className="card-pad lg:col-span-2">
+          <div className="grid max-w-2xl gap-4">
+            <Card className="card-pad">
               <h3 className="text-[15px] font-semibold text-ink">Reminder timing</h3>
               <p className="mt-2 text-[13px] leading-relaxed text-ink-secondary">
-                These thresholds decide when something becomes a notification. Change one and the notification centre rebuilds immediately.
+                How early each alert appears under Notifications. Alerts show inside Altier; nothing is sent to
+                tenants on its own. To remind a tenant, open the charge and press Remind.
               </p>
               <dl className="mt-5 divide-y divide-[rgb(var(--c-border))] text-[13px]">
                 {[
-                  ['Rent due warning', `${state.reminders.rentDueLeadDays} days before due`],
-                  ['Lease expiry warning', `${state.reminders.leaseExpiryLeadDays} days before end of term`],
-                  ['Check-in reminder', `${state.reminders.checkInLeadHours} hours before arrival`],
-                  ['Vacancy alert', `after ${state.reminders.vacancyAlertDays} days empty`],
-                  ['Maintenance deadline', `${state.reminders.maintenanceLeadDays} days before target date`],
-                  ['Digest', state.reminders.digest === 'off' ? 'Off' : `${state.reminders.digest} summary`],
+                  ['Rent due', `${state.reminders.rentDueLeadDays} days before due`],
+                  ['Agreement ending', `${state.reminders.leaseExpiryLeadDays} days before it ends`],
+                  ['Arrival', `${state.reminders.checkInLeadHours} hours before`],
+                  ['Empty unit', `after ${state.reminders.vacancyAlertDays} days empty`],
+                  ['Job due', `${state.reminders.maintenanceLeadDays} days before its target date`],
                 ].map(([k, v]) => (
                   <div key={k} className="flex items-center justify-between gap-3 py-3">
                     <dt className="text-ink-muted">{k}</dt>
-                    <dd className="capitalize text-ink-secondary">{v}</dd>
+                    <dd className="text-ink-secondary">{v}</dd>
                   </div>
                 ))}
               </dl>
-              <Button variant="primary" className="mt-5" onClick={() => setTuning(true)}>Adjust timing</Button>
+              {tunable && <Button variant="primary" className="mt-5" onClick={() => setTuning(true)}>Change timing</Button>}
             </Card>
 
-            <Card className="card-pad">
-              <h3 className="text-[15px] font-semibold text-ink">Channels</h3>
-              <ul className="mt-4 space-y-3.5">
-                {([
-                  ['inApp', 'In-app'],
-                  ['email', 'Email'],
-                  ['sms', 'SMS (critical only)'],
-                  ['push', 'Mobile push'],
-                ] as const).map(([key, label]) => (
-                  <li key={key} className="flex items-center justify-between gap-4">
-                    <span className="text-[13px] text-ink-secondary">{label}</span>
-                    <Toggle
-                      checked={state.reminders.channels[key]}
-                      onChange={(v) => dispatch({ type: 'update-reminders', reminders: { channels: { ...state.reminders.channels, [key]: v } } })}
-                      label={label}
-                    />
-                  </li>
-                ))}
-              </ul>
-              <div className="mt-5 border-t border-line pt-4">
-                <Field label="Digest frequency" id="digest">
-                  <Select
-                    id="digest"
-                    value={state.reminders.digest}
-                    onChange={(e) => dispatch({ type: 'update-reminders', reminders: { digest: e.target.value as any } })}
-                  >
-                    <option value="off">No digest</option>
-                    <option value="daily">Daily at 08:00</option>
-                    <option value="weekly">Weekly on Monday</option>
-                  </Select>
-                </Field>
-              </div>
-            </Card>
           </div>
         )}
 
         {tab === 'appearance' && (
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid max-w-2xl gap-4">
             <Card className="card-pad">
               <h3 className="flex items-center gap-2 text-[15px] font-semibold text-ink"><Palette size={16} className="text-gold-text" /> Theme</h3>
               <p className="mt-2 text-[13px] leading-relaxed text-ink-secondary">
-                Both themes use the same validated palette, stepped for their own surface — charts stay legible and colour-blind safe in either.
+                Applies to this device.
               </p>
               {/* Three choices, not two. "System" is the default and the
                   way back: without it, one tap on the toolbar toggle used
@@ -563,7 +497,7 @@ export default function Settings() {
                       </span>
                       {choice === 'system' && (
                         <span className="mt-2 block text-[12px] text-ink-muted">
-                          Follows your device — currently {theme === 'dark' ? 'Midnight' : 'Ivory'}.
+                          Follows your device. Now {theme === 'dark' ? 'Midnight' : 'Ivory'}.
                         </span>
                       )}
                     </button>
@@ -572,28 +506,11 @@ export default function Settings() {
               </div>
             </Card>
 
-            <Card className="card-pad">
-              <h3 className="flex items-center gap-2 text-[15px] font-semibold text-ink"><Users2 size={16} className="text-gold-text" /> Accessibility</h3>
-              <ul className="mt-4 space-y-3 text-[13px] text-ink-secondary">
-                {[
-                  'Motion follows your system reduced-motion setting. Animation never gates an action.',
-                  'Every chart carries a table view, a legend and direct labels; colour never carries meaning alone.',
-                  'Keyboard: ⌘K or / opens the command palette, Esc closes any overlay, Tab reaches every control.',
-                  'Focus rings are a single gold outline at 2px offset, visible on both themes.',
-                  'Status is always paired with a label, never signalled by colour alone.',
-                ].map((line) => (
-                  <li key={line} className="flex gap-2.5">
-                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-gold" aria-hidden />
-                    {line}
-                  </li>
-                ))}
-              </ul>
-            </Card>
           </div>
         )}
       </motion.div>
 
-      <ReminderModal open={tuning} onClose={() => setTuning(false)} />
+      {tunable && <ReminderModal open={tuning} onClose={() => setTuning(false)} />}
     </>
   )
 }
@@ -616,7 +533,7 @@ function PermissionBox({
   permission: Permission
   editable: boolean
 }) {
-  const { dispatch, toast } = useStore()
+  const { setPermission } = useStore()
   const allowed = can(role, permission)
   const locked = isLocked(role, permission)
 
@@ -627,7 +544,7 @@ function PermissionBox({
       <span
         role="img"
         aria-label={`${description}: ${allowed ? 'allowed' : 'not allowed'}${locked ? ', fixed' : ''}`}
-        title={locked ? 'An owner always keeps this — it is the way back to this screen.' : undefined}
+        title={locked ? 'An owner always keeps this, or nobody could change it back.' : undefined}
         className={cx(
           'inline-flex h-5 w-5 items-center justify-center rounded-md',
           allowed
@@ -647,14 +564,7 @@ function PermissionBox({
       role="checkbox"
       aria-checked={allowed}
       aria-label={description}
-      onClick={() => {
-        dispatch({ type: 'set-permission', role, permission, allowed: !allowed })
-        toast({
-          title: allowed ? `${label} loses ${capability.toLowerCase()}` : `${label} gains ${capability.toLowerCase()}`,
-          body: 'Applied here and enforced on the server.',
-          tone: 'default',
-        })
-      }}
+      onClick={() => setPermission(role, permission, !allowed)}
       className={cx(
         'inline-flex h-5 w-5 items-center justify-center rounded-md transition-colors',
         'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold',
@@ -665,6 +575,61 @@ function PermissionBox({
     >
       {allowed && <Check size={12} strokeWidth={3} />}
     </button>
+  )
+}
+
+/** What prints at the top of receipts, invoices, agreements and statements. */
+function BusinessForm() {
+  const { state } = useStore()
+  const { busy, run } = useSave()
+  const [draft, setDraft] = useState(state.business)
+  const set = (patch: Partial<typeof draft>) => setDraft({ ...draft, ...patch })
+  const changed = (Object.keys(draft) as Array<keyof typeof draft>).some((k) => draft[k].trim() !== state.business[k])
+  const badEmail = draft.email.trim() !== '' && !/^\S+@\S+\.\S+$/.test(draft.email.trim())
+
+  return (
+    <Card className="card-pad max-w-3xl">
+      <h3 className="flex items-center gap-2 text-[15px] font-semibold text-ink">
+        <Building2 size={16} className="text-gold-text" /> Your business
+      </h3>
+      <p className="mt-2 text-[13px] leading-relaxed text-ink-secondary">
+        Printed on receipts, invoices, agreements and owner statements, and shown to tenants when they sign in.
+      </p>
+      <form
+        className="mt-5 grid gap-4 sm:grid-cols-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void run(() => api.updateBusiness({
+            name: draft.name.trim(), phone: draft.phone.trim(), email: draft.email.trim(),
+            address: draft.address.trim(), tin: draft.tin.trim(), paymentDetails: draft.paymentDetails.trim(),
+          }), { title: 'Business details saved' })
+        }}
+      >
+        <Field label="Business name" id="b-name">
+          <Input id="b-name" value={draft.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} autoComplete="organization" />
+        </Field>
+        <Field label="Phone" id="b-phone">
+          <Input id="b-phone" type="tel" value={draft.phone} maxLength={40} onChange={(e) => set({ phone: e.target.value })} autoComplete="tel" />
+        </Field>
+        <Field label="Email" id="b-email" error={badEmail ? 'That does not look like an email address.' : undefined}>
+          <Input id="b-email" type="email" value={draft.email} onChange={(e) => set({ email: e.target.value })} autoComplete="email" />
+        </Field>
+        <Field label="TIN" id="b-tin" hint="Your URA tax identification number, if you have one.">
+          <Input id="b-tin" value={draft.tin} maxLength={20} inputMode="numeric" onChange={(e) => set({ tin: e.target.value })} />
+        </Field>
+        <Field label="Address" id="b-address" className="sm:col-span-2">
+          <Input id="b-address" value={draft.address} maxLength={200} onChange={(e) => set({ address: e.target.value })} autoComplete="street-address" />
+        </Field>
+        <Field label="How tenants pay you" id="b-pay" className="sm:col-span-2" hint="For example a mobile money number, or a bank and account number.">
+          <Textarea id="b-pay" value={draft.paymentDetails} maxLength={500} onChange={(e) => set({ paymentDetails: e.target.value })} />
+        </Field>
+        <div className="flex justify-end sm:col-span-2">
+          <Button type="submit" variant="primary" disabled={busy || !changed || badEmail || draft.name.trim().length === 0}>
+            {busy ? 'Saving…' : 'Save'}
+          </Button>
+        </div>
+      </form>
+    </Card>
   )
 }
 

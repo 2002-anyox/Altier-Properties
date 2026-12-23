@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { MotionConfig } from 'framer-motion'
 import { HashRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import { ShieldAlert } from 'lucide-react'
@@ -6,23 +7,24 @@ import { AppShell } from './components/layout/AppShell.js'
 import { BootGate } from './components/layout/BootGate.js'
 import { can, roleLabel, type Permission } from './lib/rbac.js'
 import { Button, EmptyState } from './components/ui'
-import Dashboard from './pages/Dashboard.js'
-import Properties from './pages/Properties.js'
-import PropertyDetail from './pages/PropertyDetail.js'
-import Availability from './pages/Availability.js'
-import Clients from './pages/Clients.js'
-import ClientDetail from './pages/ClientDetail.js'
-import Bookings from './pages/Bookings.js'
-import Payments from './pages/Payments.js'
-import Maintenance from './pages/Maintenance.js'
-import Notifications from './pages/Notifications.js'
-import Reports from './pages/Reports.js'
-import Settings from './pages/Settings.js'
-import Team from './pages/Team.js'
-import Tenants from './pages/Tenants.js'
-import Admin from './pages/Admin.js'
-import Portal from './pages/Portal.js'
+const Dashboard = lazy(() => import('./pages/Dashboard.js'))
+const Properties = lazy(() => import('./pages/Properties.js'))
+const PropertyDetail = lazy(() => import('./pages/PropertyDetail.js'))
+const Availability = lazy(() => import('./pages/Availability.js'))
+const Clients = lazy(() => import('./pages/Clients.js'))
+const ClientDetail = lazy(() => import('./pages/ClientDetail.js'))
+const Bookings = lazy(() => import('./pages/Bookings.js'))
+const Payments = lazy(() => import('./pages/Payments.js'))
+const Maintenance = lazy(() => import('./pages/Maintenance.js'))
+const Notifications = lazy(() => import('./pages/Notifications.js'))
+const Reports = lazy(() => import('./pages/Reports.js'))
+const Settings = lazy(() => import('./pages/Settings.js'))
+const Team = lazy(() => import('./pages/Team.js'))
+const Tenants = lazy(() => import('./pages/Tenants.js'))
+const Admin = lazy(() => import('./pages/Admin.js'))
+const Portal = lazy(() => import('./pages/Portal.js'))
 
+/** What a page needs before it can be opened. */
 function Guard({ permission, children }: { permission: Permission; children: React.ReactNode }) {
   const { state } = useStore()
   const navigate = useNavigate()
@@ -32,7 +34,7 @@ function Guard({ permission, children }: { permission: Permission; children: Rea
       <EmptyState
         icon={<ShieldAlert size={22} />}
         title="Not available for this role"
-        body={`This section is outside what a ${roleLabel(state.role).toLowerCase()} can reach. The server refuses it too, so this is the same answer either way.`}
+        body={`A ${roleLabel(state.role).toLowerCase()} cannot open this page here. An owner can change that under Settings.`}
         action={<Button variant="secondary" onClick={() => navigate(-1)}>Go back</Button>}
       />
     </div>
@@ -51,14 +53,14 @@ function Guard({ permission, children }: { permission: Permission; children: Rea
  */
 function Surface() {
   const { state } = useStore()
-  if (state.member?.role === 'tenant') return <Portal />
+  if (state.member?.role === 'tenant') return <Suspense fallback={null}><Portal /></Suspense>
   return (
     /* Hash routing, which survives a refresh and supports deep links
        without the host having to rewrite unknown paths. */
     <HashRouter>
       <Routes>
         <Route element={<AppShell />}>
-          <Route index element={<Dashboard />} />
+          <Route index element={<Guard permission="view:dashboard"><Dashboard /></Guard>} />
           <Route path="availability" element={<Guard permission="view:calendar"><Availability /></Guard>} />
           <Route path="properties" element={<Guard permission="view:properties"><Properties /></Guard>} />
           <Route path="properties/:id" element={<Guard permission="view:properties"><PropertyDetail /></Guard>} />

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Copy, Send, Sparkles } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Copy, Link2, Sparkles } from 'lucide-react'
 import { Button, Field, Input, Modal, Select } from '../ui'
 import { useStore } from '../../lib/store.js'
 import { workspace, needsUpgrade, type SeatUsage } from '../../lib/api.js'
@@ -40,6 +40,11 @@ export function InviteModal({
     setEmail(''); setRole('manager'); setTitle(''); setProperties([])
     setProblem(null); setUpgrade(false); setLink(null)
   }, [open])
+
+  /* Below a long list of properties the reason went unseen, and the
+     button seemed to do nothing. */
+  const said = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (problem) said.current?.scrollIntoView({ block: 'nearest' }) }, [problem])
 
   const addressLooksRight = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
   const full = !!seats && seats.remaining === 0
@@ -90,7 +95,7 @@ export function InviteModal({
       onClose={onClose}
       title={link ? 'Invitation ready' : full ? 'No seats left' : 'Invite somebody'}
       subtitle={link
-        ? 'Nothing has been emailed — pass this link on yourself.'
+        ? 'Altier does not send email, so pass this link on yourself.'
         : full
           ? `${seats?.planLabel} covers ${seats?.limit} ${seats?.limit === 1 ? 'seat' : 'seats'}, and every one is spoken for.`
           : 'They choose their own password when they accept, and the seat is held until they do.'}
@@ -100,11 +105,11 @@ export function InviteModal({
           <>
             <Button variant="secondary" onClick={onClose}>Cancel</Button>
             <Button
-              variant="primary" icon={<Send size={14} />}
+              variant="primary" icon={<Link2 size={14} />}
               onClick={() => { void send() }}
               disabled={!addressLooksRight || busy}
             >
-              {busy ? 'Inviting…' : 'Send invitation'}
+              {busy ? 'Creating…' : 'Create invitation link'}
             </Button>
           </>
         )}
@@ -113,14 +118,14 @@ export function InviteModal({
         <div className="grid gap-4">
           <div className="rounded-2xl border border-gold/30 bg-gold-soft/60 p-4">
             <span className="flex items-center gap-2 text-[13px] font-semibold text-gold-ink">
-              <Sparkles size={15} /> Move up a plan to add somebody
+              <Sparkles size={15} /> Your plan is full
             </span>
             <p className="mt-2 text-[12.5px] leading-relaxed text-ink-secondary">
               {seats && upgradePitch(seats)}
             </p>
           </div>
           <p className="text-[12.5px] leading-relaxed text-ink-secondary">
-            You can also make room here and now:
+            To make room now:
           </p>
           <ul className="grid gap-2 text-[12.5px] leading-relaxed text-ink-secondary">
             {seats?.pending ? (
@@ -187,7 +192,7 @@ export function InviteModal({
 
           {assignable && (
             <fieldset className="rounded-2xl border border-line p-4">
-              <legend className="px-1.5 text-[12px] font-semibold uppercase tracking-[0.1em] text-ink-muted">
+              <legend className="px-1.5 text-[12px] font-semibold text-ink">
                 Properties they will work on
               </legend>
               <p className="mb-3 text-[12px] leading-relaxed text-ink-muted">
@@ -218,6 +223,7 @@ export function InviteModal({
 
           {problem && (
             <div
+              ref={said}
               role="alert"
               className={upgrade
                 ? 'rounded-2xl border border-gold/30 bg-gold-soft/60 p-4'
@@ -231,7 +237,7 @@ export function InviteModal({
                   <p className="mt-2 text-[12.5px] leading-relaxed text-ink-secondary">{problem}</p>
                   <p className="mt-3 text-[12px] leading-relaxed text-ink-muted">
                     Withdraw an invitation nobody has accepted, remove somebody who has
-                    left, or move up a plan. Billing lives on the Team &amp; Access page.
+                    left, or ask Altier to change your plan.
                   </p>
                 </>
               ) : problem}
@@ -247,11 +253,10 @@ export function InviteModal({
 function upgradePitch(seats: SeatUsage) {
   if (seats.plan === 'starter') {
     return `Professional raises the limit from ${seats.limit ?? 3} to 10, and Enterprise removes it. `
-      + 'Everything already in this workspace stays exactly as it is.'
+      + 'Ask Altier to change your plan. Nothing already here changes.'
   }
   if (seats.plan === 'professional') {
-    return 'Enterprise removes the seat limit entirely. Everything already in this '
-      + 'workspace stays exactly as it is.'
+    return 'Enterprise removes the limit. Ask Altier to change your plan. Nothing already here changes.'
   }
   return 'This workspace has a seat count agreed with us. Get in touch and we will raise it.'
 }

@@ -5,9 +5,10 @@ import clsx from 'clsx'
 import { NAV } from './nav.js'
 import { Wordmark } from './Wordmark.js'
 import { currentMember, useStore } from '../../lib/store.js'
+import { receivable } from '../../lib/derive.js'
 import { can, roleLabel } from '../../lib/rbac.js'
 import { t } from '../../lib/strings.js'
-import { Avatar, IconButton } from '../ui'
+import { Avatar, IconButton, useDialog } from '../ui'
 import { spring } from '../../lib/motion.js'
 
 export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
@@ -17,7 +18,7 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
   const counts = {
     notifications: state.notifications.filter((n) => !n.read).length,
-    overdue: state.invoices.filter((i) => i.status === 'overdue').length,
+    overdue: state.invoices.filter((i) => i.status === 'overdue' && receivable(i)).length,
     maintenance: state.maintenance.filter((m) => m.status !== 'completed' && (m.priority === 'urgent' || m.priority === 'high')).length,
   }
 
@@ -107,6 +108,7 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 export function MobileSidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const panel = useDialog(open, onClose)
   return (
     <div className={clsx('fixed inset-0 z-[80] overflow-hidden lg:hidden', !open && 'pointer-events-none')}>
       <motion.div
@@ -116,10 +118,14 @@ export function MobileSidebar({ open, onClose }: { open: boolean; onClose: () =>
         className="absolute inset-0 bg-navy-950/55 backdrop-blur-[2px]"
       />
       <motion.div
+        ref={panel} tabIndex={-1}
+        role="dialog" aria-modal="true" aria-label={t('nav.more')}
         initial={false}
-        animate={{ x: open ? 0 : '-100%' }}
+        /* Hidden once it has slid away, or a keyboard walks through links
+           nobody can see on the way to the page. */
+        animate={open ? { x: 0, visibility: 'visible' } : { x: '-100%', transitionEnd: { visibility: 'hidden' } }}
         transition={spring}
-        className="absolute inset-y-0 left-0 w-[min(280px,84vw)] shadow-rail"
+        className="absolute inset-y-0 left-0 w-[min(280px,84vw)] shadow-rail outline-none"
       >
         <SidebarContent onNavigate={onClose} />
         <div className="absolute right-3 top-4">

@@ -2,34 +2,60 @@ import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
-  BellRing, CheckCircle2, Download, Receipt, Search, TriangleAlert, Wallet,
+  BellRing, Download, Plus, Printer, Receipt, Search, TriangleAlert,
 } from 'lucide-react'
 import { PageHeader } from '../components/layout/PageHeader.js'
 import { BarList, ChartFrame, VIZ } from '../components/charts'
 import {
-  Avatar, Button, Card, Chip, Drawer, EmptyState, INVOICE_STATUS_META, InvoiceChip, SearchInput,
-  SegmentedControl, Select, cx,
+  Avatar, Button, ButtonLink, Card, Drawer, EmptyState, InvoiceChip, SearchInput,
+  INVOICE_STATUS_META, SegmentedControl, Select, cx, pressable, usePages,
 } from '../components/ui'
-import { useStore } from '../lib/store.js'
+import {
+  ChargeModal, ExpenseModal, PaymentModal, RemindModal, VoidPaymentModal, WaiveModal,
+} from '../components/forms/MoneyForms.js'
+import { ExpensesView, ReceiptsView } from '../components/MoneyLists.js'
+import { useStore, useLookups } from '../lib/store.js'
 import { can } from '../lib/rbac.js'
-import { TODAY, daysBetween, iso } from '../lib/dates.js'
+import { TODAY, addDays, daysBetween, iso } from '../lib/dates.js'
 import { mediumDate, money, num, relativeDay, shortDate } from '../lib/format.js'
 import { exportCsv } from '../lib/csv.js'
 import { amountIn } from '../lib/money.js'
-import { ageingBuckets, chargeSign, computeKpis } from '../lib/derive.js'
+import { ageingBuckets, cashBetween, chargeSign, computeKpis, outstandingOn, refundableOn } from '../lib/derive.js'
+import { printInvoice, printReceipt } from '../lib/print.js'
 import { itemVariants, listVariants } from '../lib/motion.js'
-import type { ChargeType, Invoice, InvoiceStatus } from '../lib/types.js'
-import { CHARGE_TYPE_LABEL, PAYMENT_METHOD_LABEL, titleOf } from '../lib/labels.js'
+import type { ChargeType, Invoice, InvoiceStatus, PaymentEntry } from '../lib/types.js'
+import { CHARGE_TYPE_LABEL, PAYMENT_METHOD_LABEL } from '../lib/labels.js'
 
 export default function Payments() {
-  const { state, dispatch, toast } = useStore()
+  const { state, toast } = useStore()
+  const { propertyById, clientById, invoiceById } = useLookups()
   const [params, setParams] = useSearchParams()
   const [query, setQuery] = useState('')
   const [type, setType] = useState<'all' | ChargeType>('all')
   const [sort, setSort] = useState<'due-asc' | 'due-desc' | 'amount-desc'>('due-desc')
-  const [openInvoice, setOpenInvoice] = useState<Invoice | null>(null)
+  /* By id, so the panel shows the charge as it is now and not as it was
+     when it was opened. */
+  const [openId, setOpenId] = useState<string | null>(null)
+  const openInvoice = openId ? invoiceById(openId) ?? null : null
+  const setOpenInvoice = (inv: Invoice | null) => setOpenId(inv?.id ?? null)
+  const [paying, setPaying] = useState<Invoice | null>(null)
+  const [reminding, setReminding] = useState<Invoice | null>(null)
+  const [waiving, setWaiving] = useState<Invoice | null>(null)
+  const [voiding, setVoiding] = useState<PaymentEntry | null>(null)
+  const [charging, setCharging] = useState(false)
+  const [spending, setSpending] = useState(false)
+  const mayEdit = can(state.role, 'edit:payments')
 
-  const status = (params.get('status') ?? 'all') as 'all' | InvoiceStatus
+  const view = (['receipts', 'expenses'].includes(params.get('view') ?? '') ? params.get('view') : 'charges') as 'charges' | 'receipts' | 'expenses'
+  const setView = (v: string) => {
+    const next = new URLSearchParams(params)
+    if (v === 'charges') next.delete('view')
+    else next.set('view', v)
+    setParams(next, { replace: true })
+  }
+
+  const asked = params.get('status') ?? 'all'
+  const status = (asked in INVOICE_STATUS_META ? asked : 'all') as 'all' | InvoiceStatus
   const setStatus = (s: string) => {
     const next = new URLSearchParams(params)
     if (s === 'all') next.delete('status')
@@ -41,16 +67,15 @@ export default function Payments() {
   useEffect(() => {
     const id = params.get('invoice')
     if (!id) return
-    const found = state.invoices.find((i) => i.id === id)
-    if (found) setOpenInvoice(found)
+    setOpenId(id)
     const next = new URLSearchParams(params)
     next.delete('invoice')
     setParams(next, { replace: true })
-  }, [params, state.invoices, setParams])
+  }, [params, setParams])
 
   const kpis = useMemo(
-    () => computeKpis(state.properties, state.invoices, state.clients, state.maintenance, state.bookings),
-    [state],
+    () => computeKpis(state.properties, state.invoices, state.clients, state.maintenance),
+    [state.properties, state.invoices, state.clients, state.maintenance],
   )
   const ageing = useMemo(() => ageingBuckets(state.invoices), [state.invoices])
 
@@ -60,58 +85,46 @@ export default function Payments() {
       if (status !== 'all' && i.status !== status) return false
       if (type !== 'all' && i.type !== type) return false
       if (!q) return true
-      const p = state.properties.find((x) => x.id === i.propertyId)
-      const c = state.clients.find((x) => x.id === i.clientId)
-      return `${i.number} ${i.memo} ${p?.name ?? ''} ${c?.name ?? ''}`.toLowerCase().includes(q)
+      const refs = (i.payments ?? []).map((x) => `${x.number} ${x.reference}`).join(' ')
+      return `${i.number} ${i.memo} ${propertyById(i.propertyId)?.name ?? ''} ${clientById(i.clientId)?.name ?? ''} ${refs}`.toLowerCase().includes(q)
     })
     return [...filtered].sort((a, b) => {
       if (sort === 'amount-desc') return b.amount - a.amount
       if (sort === 'due-asc') return a.dueOn < b.dueOn ? -1 : 1
       return a.dueOn < b.dueOn ? 1 : -1
     })
-  }, [state.invoices, state.properties, state.clients, status, type, query, sort])
+  }, [state.invoices, propertyById, clientById, status, type, query, sort])
+  const page = usePages(rows)
 
   const counts = useMemo(() => {
     const by = (s: InvoiceStatus) => state.invoices.filter((i) => i.status === s).length
     return { all: state.invoices.length, paid: by('paid'), pending: by('pending'), overdue: by('overdue'), upcoming: by('upcoming'), partial: by('partial') }
   }, [state.invoices])
 
-  /* Net of refunds paid out: a month in which 600,000 went back to a
-     guest who left early did not collect it. */
-  const paidThisMonth = state.invoices
-    .filter((i) => i.paidOn?.slice(0, 7) === iso(TODAY).slice(0, 7))
-    .reduce((a, i) => a + chargeSign(i.type) * i.paidAmount, 0)
+  /* Money in less money sent back, on the days it moved. Deposits are the
+     tenants' and are not in it. */
+  const monthStart = `${iso(TODAY).slice(0, 7)}-01`
+  const paidThisMonth = cashBetween(state.invoices, monthStart, iso(addDays(TODAY, 1)))
+  const pending = state.invoices.filter((i) => i.status === 'pending' && i.type !== 'credit_note')
 
-  const recordPayment = (inv: Invoice) => {
-    dispatch({ type: 'record-payment', invoiceId: inv.id })
-    toast({ title: `Payment recorded · ${money(inv.amount)}`, body: `${inv.number} marked as paid and applied to the ledger.`, tone: 'success' })
-    setOpenInvoice(null)
-  }
-
-  /* This records the reminder against the client's thread; it does not
-     send anything. Saying "emailed" when no mail server is configured
-     would have somebody waiting on a message that never went. */
-  const logReminder = (inv: Invoice) => {
-    dispatch({ type: 'send-reminder', invoiceId: inv.id })
-    const c = state.clients.find((x) => x.id === inv.clientId)
-    toast({
-      title: 'Reminder logged',
-      body: `Recorded on ${c?.name ?? 'the client'}'s file. Send it from your own mail or phone.`,
-      tone: 'default',
-    })
-  }
-
-  const openClient = openInvoice ? state.clients.find((c) => c.id === openInvoice.clientId) : undefined
-  const openProperty = openInvoice ? state.properties.find((p) => p.id === openInvoice.propertyId) : undefined
+  const openClient = openInvoice ? clientById(openInvoice.clientId) : undefined
+  const openProperty = openInvoice ? propertyById(openInvoice.propertyId) : undefined
+  const refundable = openInvoice?.type === 'credit_note' ? refundableOn(openInvoice, state.invoices) : 0
 
   return (
     <>
       <PageHeader
         eyebrow="Operations"
         title="Payments & invoices"
-        description="Rent, bookings, deposits and ancillary charges in one ledger, showing what is paid, pending, overdue and still to come."
-        actions={
-          <Button
+        description="What has been charged, what has been paid, and what is still owing."
+        actions={<>
+          {mayEdit && view !== 'expenses' && (
+            <Button variant="primary" icon={<Plus size={15} />} onClick={() => setCharging(true)}>Add a charge</Button>
+          )}
+          {mayEdit && view === 'expenses' && (
+            <Button variant="primary" icon={<Plus size={15} />} onClick={() => setSpending(true)}>Record an expense</Button>
+          )}
+          {view === 'charges' && <Button
             variant="secondary"
             icon={<Download size={15} />}
             disabled={rows.length === 0}
@@ -121,9 +134,9 @@ export default function Payments() {
               const n = exportCsv('altier-charges', rows, [
                 { header: 'Invoice', value: (i) => i.number },
                 { header: 'Status', value: (i) => i.status },
-                { header: 'Type', value: (i) => i.type },
-                { header: 'Client', value: (i) => state.clients.find((c) => c.id === i.clientId)?.name ?? '' },
-                { header: 'Property', value: (i) => state.properties.find((p) => p.id === i.propertyId)?.name ?? '' },
+                { header: 'Type', value: (i) => CHARGE_TYPE_LABEL[i.type] },
+                { header: 'Client', value: (i) => clientById(i.clientId)?.name ?? '' },
+                { header: 'Property', value: (i) => propertyById(i.propertyId)?.name ?? '' },
                 { header: 'Issued', value: (i) => i.issuedOn },
                 { header: 'Due', value: (i) => i.dueOn },
                 /* Signed, so a credit note subtracts in a spreadsheet the
@@ -131,7 +144,8 @@ export default function Payments() {
                 { header: `Amount (${state.currency})`, value: (i) => amountIn(chargeSign(i.type) * i.amount) },
                 { header: `Paid (${state.currency})`, value: (i) => amountIn(chargeSign(i.type) * i.paidAmount) },
                 { header: `Outstanding (${state.currency})`, value: (i) => amountIn(chargeSign(i.type) * (i.amount - i.paidAmount)) },
-                { header: 'Method', value: (i) => i.method ?? '' },
+                { header: 'Method', value: (i) => (i.method ? PAYMENT_METHOD_LABEL[i.method] : '') },
+                { header: 'Receipts', value: (i) => (i.payments ?? []).filter((x) => !x.voided).map((x) => x.number).join(' ') },
                 { header: 'Paid on', value: (i) => i.paidOn ?? '' },
                 { header: 'Memo', value: (i) => i.memo },
               ])
@@ -139,40 +153,49 @@ export default function Payments() {
             }}
           >
             Export
-          </Button>
-        }
+          </Button>}
+        </>}
       />
 
       <motion.div variants={listVariants} initial="initial" animate="animate" className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <motion.div variants={itemVariants} className="card card-pad relative overflow-hidden">
           <span className="absolute inset-y-0 left-0 w-[3px] bg-status-good" aria-hidden />
           <p className="text-[12.5px] font-medium text-ink-secondary">Collected this month</p>
-          <p className="tnum mt-2 text-[26px] font-semibold leading-none text-ink">{money(paidThisMonth)}</p>
-          <p className="mt-2 text-[12px] text-ink-muted">{counts.paid} invoices settled overall</p>
+          <p className="tnum mt-2 truncate text-[21px] 2xl:text-[25px] font-semibold leading-none text-ink">{money(paidThisMonth)}</p>
+          <p className="mt-2 text-[12px] text-ink-muted">Income received less refunds, without deposits</p>
         </motion.div>
         <motion.div variants={itemVariants} className="card card-pad relative overflow-hidden">
           <span className="absolute inset-y-0 left-0 w-[3px] bg-gold" aria-hidden />
           <p className="text-[12.5px] font-medium text-ink-secondary">Pending</p>
-          <p className="tnum mt-2 text-[26px] font-semibold leading-none text-ink">
-            {money(state.invoices.filter((i) => i.status === 'pending')
-              .reduce((a, i) => a + chargeSign(i.type) * (i.amount - i.paidAmount), 0))}
+          <p className="tnum mt-2 truncate text-[21px] 2xl:text-[25px] font-semibold leading-none text-ink">
+            {money(outstandingOn(pending))}
           </p>
-          <p className="mt-2 text-[12px] text-ink-muted">{counts.pending} awaiting settlement</p>
+          <p className="mt-2 text-[12px] text-ink-muted">{pending.length} charge{pending.length === 1 ? '' : 's'} not yet due or just due</p>
         </motion.div>
         <motion.div variants={itemVariants} className="card card-pad relative overflow-hidden">
           <span className="absolute inset-y-0 left-0 w-[3px] bg-status-critical" aria-hidden />
           <p className="text-[12.5px] font-medium text-ink-secondary">Overdue</p>
-          <p className="tnum mt-2 text-[26px] font-semibold leading-none text-status-critical-ink">{money(kpis.overdueAmount)}</p>
-          <p className="mt-2 text-[12px] text-ink-muted">{kpis.overdueCount} invoices past due</p>
+          <p className="tnum mt-2 truncate text-[21px] 2xl:text-[25px] font-semibold leading-none text-status-critical-ink">{money(kpis.overdueAmount)}</p>
+          <p className="mt-2 text-[12px] text-ink-muted">{kpis.overdueCount} charge{kpis.overdueCount === 1 ? '' : 's'} past due</p>
         </motion.div>
         <motion.div variants={itemVariants} className="card card-pad relative overflow-hidden">
           <span className="absolute inset-y-0 left-0 w-[3px] bg-status-info" aria-hidden />
           <p className="text-[12.5px] font-medium text-ink-secondary">Upcoming 30 days</p>
-          <p className="tnum mt-2 text-[26px] font-semibold leading-none text-ink">{money(kpis.upcomingAmount)}</p>
-          <p className="mt-2 text-[12px] text-ink-muted">{kpis.upcomingCount} obligations approaching</p>
+          <p className="tnum mt-2 truncate text-[21px] 2xl:text-[25px] font-semibold leading-none text-ink">{money(kpis.upcomingAmount)}</p>
+          <p className="mt-2 text-[12px] text-ink-muted">{kpis.upcomingCount} charge{kpis.upcomingCount === 1 ? '' : 's'} falling due</p>
         </motion.div>
       </motion.div>
 
+      <div className="mb-4">
+        <SegmentedControl
+          ariaLabel="What to show" value={view} onChange={setView}
+          options={[{ value: 'charges', label: 'Charges' }, { value: 'receipts', label: 'Money received' }, { value: 'expenses', label: 'Expenses' }]}
+        />
+      </div>
+
+      {view === 'receipts' && <ReceiptsView onOpen={(inv) => setOpenInvoice(inv)} />}
+      {view === 'expenses' && <ExpensesView />}
+      {view === 'charges' && <>
       <div className="mb-4 grid gap-4 xl:grid-cols-3">
         <ChartFrame
           title="Overdue balance by age"
@@ -252,7 +275,7 @@ export default function Payments() {
               icon={<Receipt size={22} />}
               title="The ledger is empty"
               body="Charges are raised by agreements: rent, deposits and advances appear here as soon as one exists."
-              action={<Link to="/bookings"><Button variant="secondary">Go to agreements</Button></Link>}
+              action={<ButtonLink to="/bookings">Go to agreements</ButtonLink>}
             />
           ) : (
             <EmptyState
@@ -279,12 +302,12 @@ export default function Payments() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[rgb(var(--c-border))]">
-                {rows.slice(0, 60).map((i) => {
-                  const p = state.properties.find((x) => x.id === i.propertyId)
-                  const c = state.clients.find((x) => x.id === i.clientId)
+                {page.rows.map((i) => {
+                  const p = propertyById(i.propertyId)
+                  const c = clientById(i.clientId)
                   const late = i.status === 'overdue' ? Math.abs(daysBetween(iso(TODAY), i.dueOn)) : 0
                   return (
-                    <tr key={i.id} className="group cursor-pointer transition-colors hover:bg-surface-inset/60" onClick={() => setOpenInvoice(i)}>
+                    <tr key={i.id} {...pressable(() => setOpenInvoice(i), `Open ${i.number}`)} className="group cursor-pointer transition-colors hover:bg-surface-inset/60">
                       <td className="px-5 py-3 sm:px-6">
                         <span className="block font-medium text-ink">{i.number}</span>
                         <span className="block truncate text-[11.5px] text-ink-muted">{i.memo}</span>
@@ -315,14 +338,16 @@ export default function Payments() {
                         {i.type === 'credit_note' && <span className="block text-[11px] font-normal text-ink-muted">credit to the client</span>}
                         {i.status === 'partial' && <span className="block text-[11px] font-normal text-ink-muted">{money(i.paidAmount)} received</span>}
                       </td>
-                      <td className="px-5 py-3 text-right sm:px-6" onClick={(e) => e.stopPropagation()}>
-                        {can(state.role, 'edit:payments') && i.status !== 'paid' ? (
+                      <td className="px-5 py-3 text-right sm:px-6">
+                        {mayEdit && i.status !== 'paid' ? (
                           <span className="inline-flex gap-1">
-                            <Button size="sm" variant="ghost" onClick={() => logReminder(i)} title="Log a payment reminder">
-                              <BellRing size={14} /><span className="sr-only">Log a reminder for {i.number}</span>
-                            </Button>
-                            <Button size="sm" variant="secondary" onClick={() => recordPayment(i)}>
-                              {i.type === 'credit_note' ? 'Refund' : 'Record'}
+                            {i.type !== 'credit_note' && (
+                              <Button size="sm" variant="ghost" onClick={() => setReminding(i)} title="Send a reminder">
+                                <BellRing size={14} /><span className="sr-only">Send a reminder for {i.number}</span>
+                              </Button>
+                            )}
+                            <Button size="sm" variant="secondary" onClick={() => (i.type === 'credit_note' ? setOpenInvoice(i) : setPaying(i))}>
+                              {i.type === 'credit_note' ? 'Refund' : 'Record payment'}<span className="sr-only"> for {i.number}</span>
                             </Button>
                           </span>
                         ) : (
@@ -335,13 +360,10 @@ export default function Payments() {
               </tbody>
             </table>
           </div>
-          {rows.length > 60 && (
-            <p className="border-t border-line px-5 py-3 text-[12px] text-ink-muted sm:px-6">
-              Showing the first 60 of {rows.length} matching charges. Narrow the filters to see the rest.
-            </p>
-          )}
+          {page.more}
         </Card>
       )}
+      </>}
 
       <Drawer
         open={!!openInvoice}
@@ -349,10 +371,17 @@ export default function Payments() {
         title={openInvoice?.number ?? ''}
         subtitle={openInvoice && <span>{CHARGE_TYPE_LABEL[openInvoice.type]} · issued {mediumDate(openInvoice.issuedOn)}</span>}
         footer={
-          openInvoice && can(state.role, 'edit:payments') && openInvoice.status !== 'paid' ? (
+          openInvoice && mayEdit && openInvoice.status !== 'paid' ? (
             <>
-              <Button variant="secondary" icon={<BellRing size={14} />} onClick={() => logReminder(openInvoice)}>Log a reminder</Button>
-              <Button variant="primary" icon={<CheckCircle2 size={14} />} onClick={() => recordPayment(openInvoice)}>Record payment</Button>
+              {openInvoice.type !== 'credit_note' && <>
+                <Button variant="ghost" onClick={() => setWaiving(openInvoice)}>Write off</Button>
+                <Button variant="secondary" icon={<BellRing size={14} />} onClick={() => setReminding(openInvoice)}>Remind</Button>
+              </>}
+              {(openInvoice.type !== 'credit_note' || refundable > 0) && (
+                <Button variant="primary" onClick={() => setPaying(openInvoice)}>
+                  {openInvoice.type === 'credit_note' ? 'Record refund' : 'Record payment'}
+                </Button>
+              )}
             </>
           ) : (
             <Button variant="secondary" onClick={() => setOpenInvoice(null)}>Close</Button>
@@ -362,10 +391,13 @@ export default function Payments() {
         {openInvoice && (
           <div className="space-y-6">
             <div className="rounded-2xl border border-line bg-surface-inset/50 p-5 text-center">
-              <p className="text-[11.5px] uppercase tracking-[0.12em] text-ink-muted">Amount due</p>
+              <p className="text-[12px] text-ink-muted">{openInvoice.type === 'credit_note' ? 'Credit still to give back' : 'Still to pay'}</p>
               <p className="tnum mt-2 text-[34px] font-semibold leading-none text-ink">{money(openInvoice.amount - openInvoice.paidAmount)}</p>
               <div className="mt-3 flex justify-center"><InvoiceChip status={openInvoice.status} /></div>
-              {openInvoice.status === 'overdue' && (
+              {openInvoice.type === 'credit_note' && openInvoice.status !== 'paid' && refundable === 0 && (
+                <p className="mt-3 text-[12.5px] text-ink-secondary">Nothing was collected that could be sent back, so no refund is owed. This takes the amount off what they were charged.</p>
+              )}
+              {openInvoice.status === 'overdue' && openInvoice.type !== 'credit_note' && (
                 <p className="mt-3 inline-flex items-center gap-1.5 text-[12.5px] text-status-critical-ink">
                   <TriangleAlert size={13} /> {Math.abs(daysBetween(iso(TODAY), openInvoice.dueOn))} days past the due date
                 </p>
@@ -377,28 +409,58 @@ export default function Payments() {
               <Detail label="Property" value={<Link to={`/properties/${openInvoice.propertyId}`} className="text-ink hover:text-gold-text">{openProperty?.name}</Link>} />
               <Detail label="Issued" value={mediumDate(openInvoice.issuedOn)} />
               <Detail label="Due" value={`${mediumDate(openInvoice.dueOn)} · ${relativeDay(openInvoice.dueOn)}`} />
-              <Detail label="Gross amount" value={money(openInvoice.amount)} />
-              <Detail label="Received" value={money(openInvoice.paidAmount)} />
-              <Detail label="Method" value={openInvoice.method ? titleOf(openInvoice.method, PAYMENT_METHOD_LABEL) : 'Not yet paid'} />
-              <Detail label="Settled on" value={openInvoice.paidOn ? mediumDate(openInvoice.paidOn) : '—'} />
+              <Detail label={openInvoice.type === 'credit_note' ? 'Credit' : 'Charged'} value={money(openInvoice.amount)} />
+              <Detail label={openInvoice.type === 'credit_note' ? 'Used or returned' : 'Paid'} value={money(openInvoice.paidAmount)} />
             </dl>
 
             <div>
-              <h4 className="text-[13px] font-semibold text-ink">Memo</h4>
+              <h4 className="text-[13px] font-semibold text-ink">What it is for</h4>
               <p className="mt-2 rounded-xl border border-line bg-surface-inset/60 p-3.5 text-[12.5px] leading-relaxed text-ink-secondary">{openInvoice.memo}</p>
             </div>
 
-            <div className="rounded-xl border border-line p-3.5">
-              <p className="text-[12px] font-medium text-ink-secondary">Fees and funding</p>
-              <ul className="mt-2 space-y-1.5 text-[12px] text-ink-muted">
-                <li className="flex justify-between"><span>Processing fee (bank transfer)</span><span className="tnum text-ink-secondary">{money(0)}</span></li>
-                <li className="flex justify-between"><span>Expected funding</span><span className="text-ink-secondary">1 business day</span></li>
-                <li className="flex justify-between"><span>Paid by</span><span className="text-ink-secondary">Client</span></li>
-              </ul>
+            <div>
+              <div className="flex items-center justify-between gap-3">
+                <h4 className="text-[13px] font-semibold text-ink">Payments</h4>
+                <Button size="sm" variant="ghost" icon={<Printer size={14} />} onClick={() => printInvoice(openInvoice, openClient, openProperty, state.business)}>
+                  Print {openInvoice.type === 'credit_note' ? 'credit note' : 'invoice'}
+                </Button>
+              </div>
+              {(openInvoice.payments ?? []).length === 0 ? (
+                <p className="mt-2 text-[12.5px] text-ink-muted">Nothing recorded yet.</p>
+              ) : (
+                <ul className="mt-2 divide-y divide-[rgb(var(--c-border))] rounded-xl border border-line">
+                  {openInvoice.payments.map((x) => (
+                    <li key={x.id} className="flex items-start gap-3 p-3.5 text-[12.5px]">
+                      <span className={cx('min-w-0 flex-1', x.voided && 'text-ink-muted')}>
+                        <span className={cx('tnum block font-medium text-ink', x.voided && 'line-through')}>
+                          {x.kind === 'refund' ? '− ' : ''}{money(x.amount)} · {PAYMENT_METHOD_LABEL[x.method]}
+                        </span>
+                        <span className="block text-ink-muted">
+                          {[x.number, mediumDate(x.paidOn), x.provider, x.reference, x.note].filter(Boolean).join(' · ')}
+                        </span>
+                        {x.voided && <span className="block text-status-critical-ink">Cancelled by {x.voided.by}: {x.voided.reason}</span>}
+                      </span>
+                      <Button size="sm" variant="ghost" onClick={() => printReceipt(x, openInvoice, openClient, openProperty, state.business)}>
+                        Print<span className="sr-only"> {x.number}</span>
+                      </Button>
+                      {mayEdit && !x.voided && x.method !== 'credit' && (
+                        <Button size="sm" variant="ghost" onClick={() => setVoiding(x)}>Cancel<span className="sr-only"> {x.number}</span></Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
         )}
       </Drawer>
+
+      <PaymentModal invoice={paying} onClose={() => setPaying(null)} />
+      <RemindModal invoice={reminding} onClose={() => setReminding(null)} />
+      <WaiveModal invoice={waiving} onClose={() => setWaiving(null)} />
+      <VoidPaymentModal payment={voiding} onClose={() => setVoiding(null)} />
+      <ChargeModal open={charging} onClose={() => setCharging(false)} />
+      <ExpenseModal open={spending} onClose={() => setSpending(false)} />
     </>
   )
 }
@@ -406,8 +468,8 @@ export default function Payments() {
 function Detail({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div>
-      <dt className="text-[11.5px] uppercase tracking-[0.08em] text-ink-muted">{label}</dt>
-      <dd className="mt-1 capitalize text-[13px] text-ink-secondary">{value}</dd>
+      <dt className="text-[12px] text-ink-muted">{label}</dt>
+      <dd className="mt-1 text-[13px] text-ink-secondary">{value}</dd>
     </div>
   )
 }

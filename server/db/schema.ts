@@ -262,6 +262,8 @@ export const invitations = pgTable('invitations', {
   email: text('email').notNull(),
   role: roleEnum('role').notNull(),
   title: text('title').notNull().default(''),
+  /** Whose record it opens, when it is a tenant being invited. */
+  clientId: text('client_id').references(() => clients.id, { onDelete: 'cascade' }),
   tokenHash: text('token_hash').notNull().unique(),
   status: invitationStatusEnum('status').notNull().default('pending'),
   invitedBy: text('invited_by').references(() => profiles.id, { onDelete: 'set null' }),
@@ -271,6 +273,8 @@ export const invitations = pgTable('invitations', {
 }, (t) => [
   index('invitations_org_idx').on(t.organizationId),
   index('invitations_email_idx').on(t.email),
+  uniqueIndex('invitations_one_open_per_client').on(t.clientId).where(sql`status = 'pending'`),
+  check('invitations_tenant_link', sql`(role = 'tenant') = (client_id IS NOT NULL)`),
 ])
 
 /** Properties an invited manager or staff member will be assigned. */

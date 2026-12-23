@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Outlet, useLocation } from 'react-router-dom'
 import { MobileSidebar, SidebarContent } from './Sidebar.js'
@@ -25,6 +25,9 @@ export function AppShell() {
     <div className="min-h-screen bg-surface">
       <a
         href="#main-content"
+        /* The address after the # belongs to the router, so following this
+           link would have gone to the dashboard instead of the content. */
+        onClick={(e) => { e.preventDefault(); document.getElementById('main-content')?.focus() }}
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-xl focus:bg-surface-raised focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:shadow-lift"
       >
         {t('action.skip')}
@@ -41,14 +44,16 @@ export function AppShell() {
         <TrialBanner />
         {/* The bottom padding clears the tab bar below `lg`, where it is
             fixed over the content, and goes back to normal above it. */}
-        <main id="main-content" className="px-4 pb-28 pt-6 sm:px-6 sm:pt-8 lg:px-8 lg:pb-16">
+        <main id="main-content" tabIndex={-1} className="outline-none px-4 pb-28 pt-6 sm:px-6 sm:pt-8 lg:px-8 lg:pb-16">
           {/* A keyed enter animation, deliberately without AnimatePresence.
               Coordinating an exit here left the incoming page stranded on the
               exit variant — present in the DOM but at opacity 0, so every
               page after the first looked blank until a reload. An entrance
               alone cannot get stuck: each route mounts fresh and animates in. */}
           <motion.div key={location.pathname} variants={pageVariants} initial="initial" animate="animate">
-            <Outlet />
+            <Suspense fallback={<div className="h-[60vh]" role="status"><span className="sr-only">Loading…</span></div>}>
+              <Outlet />
+            </Suspense>
           </motion.div>
         </main>
       </div>

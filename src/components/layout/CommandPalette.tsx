@@ -2,12 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import {
-  ArrowRight, Building2, CalendarRange, CreditCard, CornerDownLeft, LayoutDashboard,
-  Search, Users, Wrench,
+  ArrowRight, Building2, CalendarRange, ClipboardList, CreditCard, CornerDownLeft, LayoutDashboard,
+  PieChart, Search, Users, Wrench,
 } from 'lucide-react'
 import { useStore } from '../../lib/store.js'
-import { can } from '../../lib/rbac.js'
-import { cx, useEscape, useLockBody } from '../ui'
+import { can, type Permission } from '../../lib/rbac.js'
+import { cx, useDialog } from '../ui'
 import { popVariants, swift } from '../../lib/motion.js'
 import { money } from '../../lib/format.js'
 
@@ -16,6 +16,8 @@ interface Cmd {
   label: string
   hint: string
   group: string
+  /** Offered only to somebody who may open what it leads to. */
+  needs?: Permission
   icon: React.ReactNode
   run: () => void
 }
@@ -28,8 +30,7 @@ export function CommandPalette() {
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
 
-  useLockBody(paletteOpen)
-  useEscape(paletteOpen, () => setPaletteOpen(false))
+  const panel = useDialog(paletteOpen, () => setPaletteOpen(false))
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -57,50 +58,54 @@ export function CommandPalette() {
   const go = (to: string) => () => { navigate(to); setPaletteOpen(false) }
 
   const commands = useMemo<Cmd[]>(() => {
+    /* A list of the whole portfolio, so it is only made when looked at. */
+    if (!paletteOpen) return []
     const nav: Cmd[] = [
       { id: 'go-dash', label: 'Dashboard', hint: 'Portfolio overview', group: 'Go to', icon: <LayoutDashboard size={15} />, run: go('/') },
-      { id: 'go-avail', label: 'Availability calendar', hint: 'Free, occupied and reserved', group: 'Go to', icon: <CalendarRange size={15} />, run: go('/availability') },
-      { id: 'go-props', label: 'Properties', hint: 'All units and listings', group: 'Go to', icon: <Building2 size={15} />, run: go('/properties') },
-      { id: 'go-clients', label: 'Clients', hint: 'Tenants and guests', group: 'Go to', icon: <Users size={15} />, run: go('/clients') },
-      { id: 'go-pay', label: 'Payments', hint: 'Invoices and due dates', group: 'Go to', icon: <CreditCard size={15} />, run: go('/payments') },
-      { id: 'go-mnt', label: 'Maintenance', hint: 'Open jobs and vendors', group: 'Go to', icon: <Wrench size={15} />, run: go('/maintenance') },
+      { id: 'go-avail', label: 'Availability calendar', hint: 'Free, occupied and reserved', group: 'Go to', needs: 'view:calendar', icon: <CalendarRange size={15} />, run: go('/availability') },
+      { id: 'go-props', label: 'Properties', hint: 'All units and listings', group: 'Go to', needs: 'view:properties', icon: <Building2 size={15} />, run: go('/properties') },
+      { id: 'go-clients', label: 'Clients', hint: 'Tenants and guests', group: 'Go to', needs: 'view:clients', icon: <Users size={15} />, run: go('/clients') },
+      { id: 'go-pay', label: 'Payments', hint: 'Invoices and due dates', group: 'Go to', needs: 'view:payments', icon: <CreditCard size={15} />, run: go('/payments') },
+      { id: 'go-mnt', label: 'Maintenance', hint: 'Open jobs and vendors', group: 'Go to', needs: 'view:maintenance', icon: <Wrench size={15} />, run: go('/maintenance') },
+      { id: 'go-book', label: 'Bookings and leases', hint: 'Agreements, arrivals and departures', group: 'Go to', needs: 'view:bookings', icon: <ClipboardList size={15} />, run: go('/bookings') },
+      { id: 'go-rep', label: 'Reports', hint: 'Revenue, owner statements and tax', group: 'Go to', needs: 'view:reports', icon: <PieChart size={15} />, run: go('/reports') },
     ]
     const actions: Cmd[] = [
       { id: 'act-theme', label: 'Toggle light / dark theme', hint: 'Appearance', group: 'Actions', icon: <ArrowRight size={15} />, run: () => { toggleTheme(); setPaletteOpen(false) } },
-      { id: 'act-overdue', label: 'Show overdue payments', hint: `${state.invoices.filter((i) => i.status === 'overdue').length} outstanding`, group: 'Actions', icon: <CreditCard size={15} />, run: go('/payments?status=overdue') },
-      { id: 'act-vacant', label: 'Show vacant properties', hint: `${state.properties.filter((p) => p.status === 'available').length} available now`, group: 'Actions', icon: <Building2 size={15} />, run: go('/properties?status=available') },
+      { id: 'act-overdue', label: 'Show overdue payments', hint: `${state.invoices.filter((i) => i.status === 'overdue').length} overdue`, group: 'Actions', needs: 'view:payments', icon: <CreditCard size={15} />, run: go('/payments?status=overdue') },
+      { id: 'act-vacant', label: 'Show vacant properties', hint: `${state.properties.filter((p) => p.status === 'available').length} available now`, group: 'Actions', needs: 'view:properties', icon: <Building2 size={15} />, run: go('/properties?status=available') },
     ]
     const props: Cmd[] = state.properties.map((p) => ({
       id: `p-${p.id}`,
       label: p.name,
       hint: `${p.address.district} · ${p.code}`,
       group: 'Properties',
+      needs: 'view:properties',
       icon: <Building2 size={15} />,
       run: go(`/properties/${p.id}`),
     }))
     const clients: Cmd[] = state.clients.map((c) => ({
       id: `c-${c.id}`,
       label: c.name,
-      hint: `${c.kind === 'corporate' ? 'Corporate' : c.kind === 'guest' ? 'Guest' : 'Tenant'} · ${c.email}`,
+      hint: `${c.kind === 'corporate' ? 'Corporate' : c.kind === 'guest' ? 'Guest' : c.kind === 'owner' ? 'Owner' : 'Tenant'}${c.phone ? ` · ${c.phone}` : ''}${c.email ? ` · ${c.email}` : ''}`,
       group: 'Clients',
+      needs: 'view:clients',
       icon: <Users size={15} />,
       run: go(`/clients/${c.id}`),
     }))
-    const invoices: Cmd[] = state.invoices.slice(0, 40).map((i) => ({
+    const invoices: Cmd[] = state.invoices.map((i) => ({
       id: `i-${i.id}`,
       label: i.number,
       hint: `${money(i.amount)} · ${i.memo}`,
       group: 'Invoices',
+      needs: 'view:payments',
       icon: <CreditCard size={15} />,
       run: go(`/payments?invoice=${i.id}`),
     }))
     const all = [...nav, ...actions, ...props, ...clients, ...invoices]
-    return all.filter((c) => {
-      if (c.group === 'Clients') return can(state.role, 'view:clients')
-      if (c.group === 'Invoices') return can(state.role, 'view:payments')
-      return true
-    })
-  }, [state, navigate, toggleTheme, setPaletteOpen])
+    return all.filter((c) => !c.needs || can(state.role, c.needs))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paletteOpen, state.properties, state.clients, state.invoices, state.role, state.permissions, navigate, toggleTheme])
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -140,8 +145,9 @@ export function CommandPalette() {
           />
           <motion.div
             variants={popVariants} initial="initial" animate="animate" exit="exit"
-            role="dialog" aria-modal="true" aria-label="Command palette"
-            className="relative w-full max-w-xl overflow-hidden rounded-2xl border border-line bg-surface-raised shadow-lift"
+            ref={panel} tabIndex={-1}
+            role="dialog" aria-modal="true" aria-label="Search"
+            className="relative outline-none w-full max-w-xl overflow-hidden rounded-2xl border border-line bg-surface-raised shadow-lift"
           >
             <div className="flex items-center gap-3 border-b border-line px-4">
               <Search size={17} className="shrink-0 text-ink-muted" aria-hidden />

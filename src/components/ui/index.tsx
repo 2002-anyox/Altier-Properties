@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
+import { Link } from 'react-router-dom'
 import clsx from 'clsx'
 import { Check, ChevronDown, Eye, EyeOff, Search, X } from 'lucide-react'
 import { drawerVariants, popVariants, spring, swift } from '../../lib/motion.js'
@@ -39,13 +40,51 @@ const BUTTON_SIZES = {
 
 export function Button({ variant = 'secondary', size = 'md', icon, trailing, block, className, children, ...rest }: ButtonProps) {
   return (
-    <button className={cx(BUTTON_BASE, BUTTON_VARIANTS[variant], BUTTON_SIZES[size], block && 'w-full', className)} {...rest}>
+    <button type="button" className={cx(BUTTON_BASE, BUTTON_VARIANTS[variant], BUTTON_SIZES[size], block && 'w-full', className)} {...rest}>
       {icon}
       {children}
       {trailing}
     </button>
   )
 }
+
+/**
+ * A link that looks like a button. A `<button>` wrapped round an `<a>`
+ * is two controls in one place: two tab stops, and a press that lands on
+ * the padding does nothing at all.
+ */
+export function ButtonLink({
+  to, variant = 'secondary', size = 'md', icon, trailing, block, className, children, onClick,
+}: Pick<ButtonProps, 'variant' | 'size' | 'icon' | 'trailing' | 'block' | 'className' | 'children'> & {
+  to: string; onClick?: () => void
+}) {
+  return (
+    <Link to={to} onClick={onClick} className={cx(BUTTON_BASE, BUTTON_VARIANTS[variant], BUTTON_SIZES[size], block && 'w-full', className)}>
+      {icon}
+      {children}
+      {trailing}
+    </Link>
+  )
+}
+
+/**
+ * Makes a table row openable by whoever is not holding a mouse: it takes
+ * focus, and Enter or Space opens it. Presses on a control inside the row
+ * are that control's, not the row's.
+ */
+export const pressable = (open: () => void, label: string) => ({
+  tabIndex: 0,
+  'aria-label': label,
+  onClick: (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest('a, button, input, select')) return
+    open()
+  },
+  onKeyDown: (e: React.KeyboardEvent) => {
+    if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+    e.preventDefault()
+    open()
+  },
+})
 
 export function IconButton({
   label, className, children, ...rest
@@ -172,18 +211,27 @@ export function Field({
   /** Sits opposite the label — a "Forgot password?" and little else. */
   action?: React.ReactNode
 }) {
+  /* The message belongs to the control, so whatever reads the control
+     aloud reads the message with it. */
+  const made = useId()
+  const messageId = `${id ?? made}-message`
+  const control = React.isValidElement<Record<string, unknown>>(children) && (error || hint)
+    ? React.cloneElement(children, {
+      'aria-describedby': messageId, ...(error ? { 'aria-invalid': true } : {}),
+    })
+    : children
   return (
     <div className={cx('flex flex-col gap-1.5', className)}>
       <div className="flex items-baseline justify-between gap-3">
         <label htmlFor={id} className="text-[12.5px] font-medium text-ink-secondary">{label}</label>
         {action}
       </div>
-      {children}
+      {control}
       {/* An error replaces the hint: two lines of small text under one
           field is where people stop reading either. */}
       {error
-        ? <p className="text-[11.5px] text-status-critical-ink">{error}</p>
-        : hint && <p className="text-[11.5px] text-ink-muted">{hint}</p>}
+        ? <p id={messageId} role="alert" className="text-[11.5px] text-status-critical-ink">{error}</p>
+        : hint && <p id={messageId} className="text-[11.5px] text-ink-muted">{hint}</p>}
     </div>
   )
 }
@@ -501,20 +549,20 @@ export function SegmentedControl<T extends string>({
   const groupId = useId()
   return (
     <div
-      role="tablist"
+      role="group"
       aria-label={ariaLabel}
-      className={cx('inline-flex items-center gap-0.5 rounded-xl border border-line bg-surface-inset p-1', className)}
+      className={cx('scroll-x inline-flex max-w-full items-center gap-0.5 rounded-xl border border-line bg-surface-inset p-1', className)}
     >
       {options.map((o) => {
         const active = o.value === value
         return (
           <button
             key={o.value}
-            role="tab"
-            aria-selected={active}
+            type="button"
+            aria-pressed={active}
             onClick={() => onChange(o.value)}
             className={cx(
-              'relative rounded-lg font-medium transition-colors duration-200',
+              'relative shrink-0 whitespace-nowrap rounded-lg font-medium transition-colors duration-200',
               size === 'sm' ? 'px-2.5 py-1 text-[12.5px]' : 'px-3.5 py-1.5 text-[13px]',
               active ? 'text-ink' : 'text-ink-muted hover:text-ink-secondary',
             )}
@@ -544,15 +592,28 @@ export function Tabs<T extends string>({
   value, onChange, tabs, ariaLabel,
 }: { value: T; onChange: (v: T) => void; tabs: Array<{ value: T; label: string; count?: number }>; ariaLabel: string }) {
   const groupId = useId()
+  /* One stop for Tab, then the arrows: how every other tab strip works. */
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const at = tabs.findIndex((x) => x.value === value)
+    const to = e.key === 'ArrowRight' ? at + 1 : e.key === 'ArrowLeft' ? at - 1
+      : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : null
+    if (to === null) return
+    e.preventDefault()
+    const next = (to + tabs.length) % tabs.length
+    onChange(tabs[next]!.value)
+    ;(e.currentTarget.children[next] as HTMLElement | undefined)?.focus()
+  }
   return (
-    <div role="tablist" aria-label={ariaLabel} className="scroll-x -mb-px flex items-end gap-1 border-b border-line">
+    <div role="tablist" aria-label={ariaLabel} onKeyDown={onKeyDown} className="scroll-x -mb-px flex items-end gap-1 border-b border-line">
       {tabs.map((t) => {
         const active = t.value === value
         return (
           <button
             key={t.value}
+            type="button"
             role="tab"
             aria-selected={active}
+            tabIndex={active ? 0 : -1}
             onClick={() => onChange(t.value)}
             className={cx(
               'relative whitespace-nowrap px-3.5 pb-3 pt-2 text-[13.5px] font-medium transition-colors duration-200',
@@ -587,8 +648,7 @@ export function Modal({
   footer?: React.ReactNode
   size?: 'sm' | 'md' | 'lg'
 }) {
-  useLockBody(open)
-  useEscape(open, onClose)
+  const panel = useDialog(open, onClose)
   const widths = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl' }
   return (
     <AnimatePresence>
@@ -600,9 +660,10 @@ export function Modal({
             className="absolute inset-0 bg-navy-950/50 backdrop-blur-[3px]"
           />
           <motion.div
+            ref={panel} tabIndex={-1}
             role="dialog" aria-modal="true" aria-label={title}
             variants={popVariants} initial="initial" animate="animate" exit="exit"
-            className={cx('relative w-full overflow-hidden rounded-t-3xl border border-line bg-surface-card shadow-lift sm:rounded-2xl', widths[size])}
+            className={cx('relative w-full overflow-hidden rounded-t-3xl border border-line bg-surface-card shadow-lift outline-none sm:rounded-2xl', widths[size])}
           >
             <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-5">
               <div>
@@ -612,7 +673,7 @@ export function Modal({
               <IconButton label="Close" onClick={onClose}><X size={17} /></IconButton>
             </div>
             <div className="max-h-[64vh] overflow-y-auto px-6 py-5">{children}</div>
-            {footer && <div className="flex justify-end gap-2 border-t border-line bg-surface-inset/60 px-6 py-4">{footer}</div>}
+            {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line bg-surface-inset/60 px-6 py-4">{footer}</div>}
           </motion.div>
         </div>
       )}
@@ -632,8 +693,7 @@ export function Drawer({
   footer?: React.ReactNode
   width?: string
 }) {
-  useLockBody(open)
-  useEscape(open, onClose)
+  const panel = useDialog(open, onClose)
   return (
     <AnimatePresence>
       {open && (
@@ -643,9 +703,10 @@ export function Drawer({
             onClick={onClose} className="absolute inset-0 bg-navy-950/45 backdrop-blur-[3px]"
           />
           <motion.aside
+            ref={panel} tabIndex={-1}
             role="dialog" aria-modal="true" aria-label={title}
             variants={drawerVariants} initial="initial" animate="animate" exit="exit"
-            className={cx('absolute inset-y-0 right-0 flex w-full flex-col border-l border-line bg-surface-card shadow-lift', width)}
+            className={cx('absolute inset-y-0 right-0 flex w-full flex-col border-l border-line bg-surface-card shadow-lift outline-none', width)}
           >
             <div className="flex items-start justify-between gap-4 border-b border-line px-5 py-4 sm:px-6">
               <div className="min-w-0">
@@ -799,6 +860,56 @@ export function Toaster({
 }
 
 /* ------------------------------- hooks ------------------------------ */
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]'
+
+/** Dialogs on screen, innermost last: only that one answers the keyboard. */
+const openDialogs: symbol[] = []
+
+/**
+ * What a dialog owes somebody on a keyboard: focus moves into it when it
+ * opens, stays in it while it is up, and goes back to where it was when
+ * it closes. Escape closes the one on top and not the one beneath.
+ */
+export function useDialog(open: boolean, onClose: () => void) {
+  const panel = useRef<HTMLDivElement>(null)
+  const close = useRef(onClose)
+  close.current = onClose
+  useLockBody(open)
+  useEffect(() => {
+    if (!open) return
+    const me = Symbol('dialog')
+    openDialogs.push(me)
+    const cameFrom = document.activeElement as HTMLElement | null
+    const reachable = () => [...(panel.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])]
+      .filter((el) => el.offsetParent !== null)
+    if (!panel.current?.contains(document.activeElement)) {
+      /* The first field if there is one, or the panel itself, so a form is
+         ready to type in and a reading dialog is read from the top. */
+      const field = panel.current?.querySelector<HTMLElement>('input:not([disabled]), select:not([disabled]), textarea:not([disabled])')
+      ;(field && window.matchMedia('(pointer: fine)').matches ? field : panel.current)?.focus({ preventScroll: true })
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (openDialogs[openDialogs.length - 1] !== me) return
+      if (e.key === 'Escape') { e.preventDefault(); close.current(); return }
+      if (e.key !== 'Tab') return
+      const all = reachable()
+      if (!all.length) { e.preventDefault(); return }
+      const first = all[0]!; const last = all[all.length - 1]!
+      const at = document.activeElement
+      if (!panel.current?.contains(at)) { e.preventDefault(); first.focus() }
+      else if (e.shiftKey && (at === first || at === panel.current)) { e.preventDefault(); last.focus() }
+      else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      openDialogs.splice(openDialogs.indexOf(me), 1)
+      if (cameFrom?.isConnected) cameFrom.focus({ preventScroll: true })
+    }
+  }, [open])
+  return panel
+}
+
 export function useLockBody(active: boolean) {
   useEffect(() => {
     if (!active) return
@@ -835,6 +946,22 @@ export function useCountUp(target: number, duration = 900) {
     return () => { if (raf.current) cancelAnimationFrame(raf.current) }
   }, [target, duration])
   return value
+}
+
+/**
+ * A long list, a screenful at a time. Everything can be reached: a list
+ * that stops at sixty and says to narrow the filters is a list with
+ * records nobody can open.
+ */
+export function usePages<T>(rows: T[], size = 50) {
+  const [shown, setShown] = useState(size)
+  const more = rows.length > shown ? (
+    <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3 text-[12.5px] text-ink-muted sm:px-6">
+      <span>Showing {shown} of {rows.length}</span>
+      <Button size="sm" variant="secondary" onClick={() => setShown((n) => n + size)}>Show more</Button>
+    </div>
+  ) : null
+  return { rows: rows.slice(0, shown), more }
 }
 
 export function useMediaQuery(query: string) {

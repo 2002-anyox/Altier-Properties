@@ -16,7 +16,9 @@
  * new one is ever added and forgotten.
  * ------------------------------------------------------------------ */
 
-import type { BookingStatus, ChargeType, InvoiceStatus, MaintenanceCategory, TenancyMode } from './types.js'
+import type {
+  BookingStatus, ChargeType, DocumentCategory, ExpenseCategory, InvoiceStatus, MaintenanceCategory, TenancyMode,
+} from './types.js'
 
 /**
  * Note `in_progress`: "Running" rather than "In residence".
@@ -60,6 +62,33 @@ export const PAYMENT_METHOD_LABEL: Record<string, string> = {
   card: 'Card',
   mobile_money: 'Mobile money',
   cash: 'Cash',
+  cheque: 'Cheque',
+  deposit: 'From the deposit',
+  credit: 'Credit note',
+}
+
+export const EXPENSE_CATEGORY_LABEL: Record<ExpenseCategory, string> = {
+  utilities: 'Water and power',
+  security: 'Security',
+  cleaning: 'Cleaning',
+  repairs: 'Repairs',
+  insurance: 'Insurance',
+  rates_taxes: 'Property rates and taxes',
+  commission: 'Agent commission',
+  legal: 'Legal and professional',
+  supplies: 'Supplies',
+  other: 'Other',
+}
+
+export const DOCUMENT_CATEGORY_LABEL: Record<DocumentCategory, string> = {
+  lease: 'Lease or agreement',
+  id: 'Identity document',
+  compliance: 'Permit or certificate',
+  title: 'Title or deed',
+  inspection: 'Inspection',
+  insurance: 'Insurance',
+  invoice: 'Invoice or receipt',
+  other: 'Other',
 }
 
 export const TENANCY_MODE_LABEL: Record<TenancyMode, string> = {

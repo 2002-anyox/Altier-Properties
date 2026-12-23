@@ -2,11 +2,12 @@ import { useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  Bell, Building2, Check, ChevronDown, KeyRound, LogOut, Menu, Moon, Search, Sun, UserCog,
+  Bell, Building2, Check, ChevronDown, KeyRound, LogOut, Moon, Search, Sun,
 } from 'lucide-react'
 import clsx from 'clsx'
 import { currentMember, useStore } from '../../lib/store.js'
-import { ROLES, roleLabel } from '../../lib/rbac.js'
+import { linkFor } from '../../lib/notify.js'
+import { roleLabel } from '../../lib/rbac.js'
 import { t } from '../../lib/strings.js'
 import { Avatar, Button, IconButton, cx } from '../ui'
 import { popVariants, spring } from '../../lib/motion.js'
@@ -21,7 +22,7 @@ const PRIORITY_DOT: Record<NotificationPriority, string> = {
 }
 
 export function Topbar() {
-  const { state, dispatch, theme, toggleTheme, setPaletteOpen, toast, signOut, switchWorkspace } = useStore()
+  const { state, markNotifications, theme, toggleTheme, setPaletteOpen, signOut, switchWorkspace } = useStore()
   const [bellOpen, setBellOpen] = useState(false)
   const [roleOpen, setRoleOpen] = useState(false)
   const navigate = useNavigate()
@@ -111,18 +112,20 @@ export function Topbar() {
                         <p className="text-[13.5px] font-semibold text-ink">{t('action.notifications')}</p>
                         <p className="text-[11.5px] text-ink-muted">{unread.length} {t('action.unread')}</p>
                       </div>
-                      <Button
-                        size="sm" variant="ghost"
-                        onClick={() => { dispatch({ type: 'mark-all-read' }); toast({ title: 'All caught up', tone: 'success' }) }}
-                      >
-                        <Check size={13} /> {t('action.markAllRead')}
-                      </Button>
+                      {unread.length > 0 && (
+                        <Button size="sm" variant="ghost" onClick={() => markNotifications(unread.map((n) => n.id), 'read')}>
+                          <Check size={13} /> {t('action.markAllRead')}
+                        </Button>
+                      )}
                     </div>
                     <ul className="max-h-[min(420px,55vh)] divide-y divide-[rgb(var(--c-border))] overflow-y-auto overscroll-contain">
+                      {state.notifications.length === 0 && (
+                        <li className="px-4 py-8 text-center text-[13px] text-ink-muted">Nothing needs you right now.</li>
+                      )}
                       {state.notifications.slice(0, 8).map((n) => (
                         <li key={n.id}>
                           <button
-                            onClick={() => { dispatch({ type: 'mark-read', id: n.id }); setBellOpen(false); navigate('/notifications') }}
+                            onClick={() => { if (!n.read) markNotifications([n.id], 'read'); setBellOpen(false); navigate(linkFor(n.entity)) }}
                             className={cx('flex w-full gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-inset', !n.read && 'bg-gold-soft/30')}
                           >
                             <span className={cx('mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', PRIORITY_DOT[n.priority])} aria-hidden />
@@ -157,6 +160,7 @@ export function Topbar() {
               aria-haspopup="menu"
               aria-expanded={roleOpen}
             >
+              <span className="sr-only">Your account: </span>
               <Avatar name={state.member?.name ?? me.name} size={28} tone="navy" />
               <span className="hidden text-left leading-tight sm:block">
                 <span className="block text-[12.5px] font-medium text-ink">{(state.member?.name ?? me.name).split(' ')[0]}</span>
@@ -174,24 +178,16 @@ export function Topbar() {
                     role="menu"
                   >
                     <div className="border-b border-line px-4 py-3">
-                      {state.member ? (
-                        <>
-                          <p className="truncate text-[13px] font-medium text-ink">{state.member.name}</p>
-                          <p className="truncate text-[11.5px] text-ink-muted">{state.member.email}</p>
-                          <p className="mt-1.5 text-[11px] uppercase tracking-[0.12em] text-ink-muted">
-                            {roleLabel(state.role)}
-                            {state.workspace ? ` · ${state.workspace.organizationName}` : ''}
-                          </p>
-                        </>
-                      ) : (
-                        <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
-                          <UserCog size={12} /> {t('action.viewAs')}
-                        </p>
-                      )}
+                      <p className="truncate text-[13px] font-medium text-ink">{state.member?.name}</p>
+                      <p className="truncate text-[11.5px] text-ink-muted">{state.member?.email}</p>
+                      <p className="mt-1.5 text-[11.5px] text-ink-muted">
+                        {roleLabel(state.role)}
+                        {state.workspace ? ` · ${state.workspace.organizationName}` : ''}
+                      </p>
                     </div>
 
-                    {state.member ? (
-                      <div className="p-1.5">
+                    <div className="p-1.5">
+                      <div>
                         {/* Only when there is somewhere to switch to. One
                             workspace is the ordinary case, and a menu
                             offering a choice of one is noise. */}
@@ -231,7 +227,7 @@ export function Topbar() {
                           onClick={() => setRoleOpen(false)}
                           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13px] text-ink-secondary transition-colors hover:bg-surface-inset hover:text-ink"
                         >
-                          <KeyRound size={15} /> Change password
+                          <KeyRound size={15} /> {state.hasPassword ? 'Profile and password' : 'Your profile'}
                         </Link>
                         <button
                           role="menuitem"
@@ -241,33 +237,7 @@ export function Topbar() {
                           <LogOut size={15} /> Sign out
                         </button>
                       </div>
-                    ) : (
-                    <ul className="p-1.5">
-                      {ROLES.map((r) => (
-                        <li key={r.id}>
-                          <button
-                            role="menuitem"
-                            onClick={() => {
-                              dispatch({ type: 'set-role', role: r.id })
-                              setRoleOpen(false)
-                              navigate('/')
-                              toast({ title: `Now viewing as ${r.label}`, body: r.blurb, tone: 'default' })
-                            }}
-                            className={cx(
-                              'flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-surface-inset',
-                              state.role === r.id && 'bg-gold-soft/40',
-                            )}
-                          >
-                            <span className="min-w-0 flex-1">
-                              <span className="block text-[13px] font-medium text-ink">{r.label}</span>
-                              <span className="mt-0.5 block text-[11.5px] leading-snug text-ink-muted">{r.blurb}</span>
-                            </span>
-                            {state.role === r.id && <Check size={15} className="mt-0.5 shrink-0 text-gold-text" />}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                    )}
+                    </div>
                   </motion.div>
                 </>
               )}
@@ -282,12 +252,8 @@ export function Topbar() {
 /**
  * Whether the last click reached the server.
  *
- * Every change is applied on screen at once and written through behind
- * it — that is what keeps the interface instant. The cost is that a save
- * and a save that failed look identical for the second it takes, and a
- * failure only ever announced itself as a red toast that had already
- * gone by the time anybody looked up. This says which, quietly, and
- * fades once it has been true for a few seconds.
+ * Says so quietly while a change is on its way, and fades once it has
+ * been true for a few seconds.
  */
 function SaveState() {
   const { saving, savedAt } = useStore()

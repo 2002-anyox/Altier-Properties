@@ -46,7 +46,7 @@ export default function SignUp() {
   /* Said as they type rather than only on submit, because a rule you meet
      before pressing the button is not an error you had to make first. */
   const passwordNote = password.length === 0
-    ? `At least 10 characters. Length beats punctuation.`
+    ? 'At least 10 characters.'
     : password.length < 10
       ? `${10 - password.length} more to go.`
       : 'Long enough.'
@@ -146,7 +146,7 @@ export default function SignUp() {
             <Field
               label="Workspace name"
               id="su-workspace"
-              hint="What your team will see. Your own name is fine — you can change it later."
+              hint="What your team and tenants will see. You can change it later."
             >
               <Input
                 id="su-workspace" name="su-workspace" autoComplete="organization"

@@ -5,6 +5,7 @@ import { useStore } from '../../lib/store.js'
 import { workspace, type SeatUsage } from '../../lib/api.js'
 import { can } from '../../lib/rbac.js'
 import { cx } from '../ui'
+import { CONTACT_EMAIL } from '../../lib/contact.js'
 import { EASE } from '../../lib/motion.js'
 
 /**
@@ -62,15 +63,16 @@ export function TrialBanner() {
           {over ? (
             <>
               <span className="font-semibold">Your free trial has ended.</span>{' '}
-              Everything you have is still here and still readable. Choose a plan to
-              make changes again.
+              Everything you have is still here to read. {CONTACT_EMAIL
+                ? <>Write to <a className="font-semibold underline" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> to choose a plan and make changes again.</>
+                : 'Contact Altier to choose a plan and make changes again.'}
             </>
           ) : (
             <>
               <span className="font-semibold">
                 {left === 0 ? 'Your trial ends today.' : left === 1 ? 'One day left on your trial.' : `${left} days left on your trial.`}
               </span>{' '}
-              Nothing is lost when it ends — the workspace stays readable.
+              Nothing is lost when it ends. You can still read everything.
             </>
           )}
         </p>

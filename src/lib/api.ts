@@ -17,12 +17,16 @@
  * ------------------------------------------------------------------ */
 
 import { DEFAULT_REMINDERS, EMPTY_BUSINESS } from './defaults.js'
-import type { Booking, Client, Invoice, Portfolio, Property, Role, TeamMember } from './types.js'
+import type {
+  Booking, Business, Client, Expense, ManualCharge, Portfolio, Property, Role, TeamMember,
+} from './types.js'
 
 export type DataSource = 'database' | 'unreachable'
 
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '/api'
-const PROBE_TIMEOUT_MS = 4000
+/* Long enough for a serverless function and its database to wake up. At
+   four seconds a cold start read as an outage. */
+const PROBE_TIMEOUT_MS = 20_000
 
 /**
  * Nothing at all, which is what a new deployment holds and what the app
@@ -75,12 +79,19 @@ export const isSignedOut = (error: unknown) =>
 async function send(path: string, init?: RequestInit): Promise<unknown> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
+    signal: init?.signal ?? AbortSignal.timeout(60_000),
     // The session cookie is httpOnly; the browser attaches it, not us.
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json', ...init?.headers },
+  }).catch((error: Error) => {
+    /* "Failed to fetch" is the browser talking to a developer. */
+    throw new Error(error.name === 'TimeoutError'
+      ? 'The server took too long to answer. Check whether the change was saved before trying again.'
+      : 'Could not reach the server. Check your connection and try again.')
   })
   const body = await res.json().catch(() => null)
   if (!res.ok) {
+    if (res.status === 413) throw new ApiError('That file is too large. The most is 4 MB.', 413)
     const failure = body as { error?: string; seats?: SeatUsage } | null
     throw new ApiError(
       failure?.error ?? `Request failed (${res.status})`,
@@ -314,9 +325,11 @@ export interface Membership {
 
 export interface PortalLogin {
   clientId: string | null
-  memberId: string
+  memberId: string | null
   email: string
   hasPassword: boolean
+  /** A link has been made and not used yet. `since` is then when it expires. */
+  invited: boolean
   since: string
 }
 
@@ -357,6 +370,10 @@ export const portal = {
     send(`/clients/${clientId}/portal`, {
       method: 'POST', body: JSON.stringify({ password }),
     }) as Promise<{ portal: PortalLogin[] }>,
+  /** A link for them to open themselves, choosing their own password. */
+  invite: (clientId: string) =>
+    send(`/clients/${clientId}/portal-invitation`, { method: 'POST' }) as Promise<{ link: string; portal: PortalLogin[] }>,
+  /** Closes a login, or withdraws a link nobody has used. */
   revoke: (clientId: string) =>
     send(`/clients/${clientId}/portal`, { method: 'DELETE' }) as Promise<{ portal: PortalLogin[] }>,
 }
@@ -370,6 +387,7 @@ export interface AdminOrganization {
   plan: string | null
   status: string | null
   seatLimit: number | null
+  trialEndsAt: string | null
   members: number
   tenants: number
   properties: number
@@ -377,6 +395,9 @@ export interface AdminOrganization {
 
 export const admin = {
   organizations: () => send('/admin/organizations') as Promise<{ organizations: AdminOrganization[] }>,
+  setSubscription: (id: string, input: { plan: string; status: string; trialEndsAt: string | null }) =>
+    send(`/admin/organizations/${id}/subscription`, { method: 'PUT', body: JSON.stringify(input) }) as
+      Promise<{ organizations: AdminOrganization[] }>,
 }
 
 export const auth = {
@@ -412,6 +433,22 @@ export const auth = {
     }) as Promise<{ member: SessionMember }>,
 }
 
+const post = (path: string, body: unknown) =>
+  request(path, { method: 'POST', body: JSON.stringify(body) })
+
+/** Money received or returned. Everything but the amount has a default. */
+export interface PaymentInput {
+  amount: number
+  method: string
+  paidOn: string
+  provider?: string
+  reference?: string
+  note?: string
+}
+
+export type ExpenseInput = Pick<Expense,
+  'propertyId' | 'category' | 'description' | 'vendor' | 'reference' | 'amount' | 'spentOn'>
+
 export const api = {
   setMemberPassword: (id: string, password: string) =>
     request(`/team/${id}/password`, { method: 'PUT', body: JSON.stringify({ password }) }),
@@ -437,8 +474,13 @@ export const api = {
         credit: number; due: number; daysStayed: number; adjusted: number
       }
     }>,
-  addBooking: (booking: Booking, invoices: Invoice[]) =>
-    request('/bookings', { method: 'POST', body: JSON.stringify({ booking, invoices }) }),
+  addBooking: (booking: Booking) => post('/bookings', { booking }),
+  cancelBooking: (id: string, input: { reason: string; refund: boolean }) => post(`/bookings/${id}/cancel`, input),
+  giveNotice: (id: string, input: { givenOn: string; leavingOn: string }) => post(`/bookings/${id}/notice`, input),
+  withdrawNotice: (id: string) => request(`/bookings/${id}/notice`, { method: 'DELETE' }),
+  refundDeposit: (id: string, input: PaymentInput) => post(`/bookings/${id}/deposit/refund`, input),
+  deductDeposit: (id: string, input: { amount: number; reason?: string; invoiceId?: string }) =>
+    post(`/bookings/${id}/deposit/deduct`, input),
   updateClient: (client: Client) =>
     request(`/clients/${client.id}`, { method: 'PUT', body: JSON.stringify(client) }),
   updateBooking: (booking: Booking) =>
@@ -451,8 +493,29 @@ export const api = {
   updateMember: (member: TeamMember) =>
     request(`/team/${member.id}`, { method: 'PUT', body: JSON.stringify(member) }),
   deleteMember: (id: string) => request(`/team/${id}`, { method: 'DELETE' }),
-  recordPayment: (invoiceId: string) => request(`/invoices/${invoiceId}/payment`, { method: 'POST' }),
-  sendReminder: (invoiceId: string) => request(`/invoices/${invoiceId}/reminder`, { method: 'POST' }),
+  recordPayment: (invoiceId: string, input: PaymentInput) => post(`/invoices/${invoiceId}/payment`, input),
+  voidPayment: (paymentId: string, reason: string) => post(`/payments/${paymentId}/void`, { reason }),
+  addCharge: (input: { bookingId: string; type: ManualCharge; amount: number; dueOn: string; memo: string }) =>
+    post('/invoices', input),
+  waiveCharge: (invoiceId: string, reason: string) => post(`/invoices/${invoiceId}/waive`, { reason }),
+  logReminder: (invoiceId: string, channel: string) => post(`/invoices/${invoiceId}/reminder`, { channel }),
+  addExpense: (input: ExpenseInput) => post('/expenses', input),
+  updateExpense: (id: string, input: ExpenseInput) =>
+    request(`/expenses/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
+  deleteExpense: (id: string) => request(`/expenses/${id}`, { method: 'DELETE' }),
+  /** The file itself is the body, so it goes up at the size it is on disk. */
+  addDocument: (owner: 'properties' | 'clients', id: string, file: Blob, name: string, category: string) =>
+    request(`/${owner}/${id}/documents?${new URLSearchParams({ name, category })}`, {
+      method: 'POST', body: file, headers: { 'content-type': 'application/octet-stream' },
+    }),
+  deleteDocument: (id: string) => request(`/documents/${id}`, { method: 'DELETE' }),
+  documentUrl: (id: string) => `${BASE}/documents/${id}/file`,
+  updateBusiness: (business: Business) =>
+    request('/settings/business', { method: 'PUT', body: JSON.stringify(business) }),
+  markNotifications: (ids: string[], state: 'read' | 'unread' | 'dismissed') =>
+    post('/notifications/read', { ids, state }),
+  reportRepair: (input: { propertyId: string; title: string; description: string; category: string; urgent: boolean }) =>
+    post('/portal/maintenance', input),
   setPropertyStatus: (id: string, status: string) =>
     request(`/properties/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   setMaintenanceStatus: (id: string, status: string, actualCost?: number | null) =>

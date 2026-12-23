@@ -8,7 +8,7 @@ import * as t from './db/schema.js'
 import { BadInput, Conflict, NotFound, requireOne, type Workspace } from './errors.js'
 import { newId, nextNumber } from './ledger.js'
 import { asBody, day, email, list, money, oneOf, text } from './validate.js'
-import { dayIn, dayOffset } from '../src/lib/dates.js'
+import { addDays, dayIn, iso } from '../src/lib/dates.js'
 import { TRADE_FOR } from '../src/lib/labels.js'
 import {
   DOCUMENT_CATEGORIES, EXPENSE_CATEGORIES, FILE_TYPES, MAINTENANCE_CATEGORIES, MAX_FILE_BYTES,
@@ -215,7 +215,7 @@ export async function reportRepair(db: Db, w: Workspace, clientId: string, input
     description: description || 'Reported from the tenant portal.',
     category, priority: urgent ? 'urgent' : 'medium', status: 'reported',
     vendor: '', trade: TRADE_FOR[category], assigneeId: home.managerId,
-    reportedBy: w.name, reportedOn: today(w), dueOn: dayOffset(urgent ? 1 : 7),
+    reportedBy: w.name, reportedOn: today(w), dueOn: iso(addDays(today(w), urgent ? 1 : 7)),
     completedOn: null, estimatedCost: 0, actualCost: null,
   })
   await db.insert(t.maintenanceEvents).values({

@@ -17,7 +17,7 @@ import cors from 'cors'
 import express, { type NextFunction, type Request, type Response } from 'express'
 import { and, eq, sql } from 'drizzle-orm'
 import { connect, type Db } from './db/client.js'
-import { clients, identities, organizationMembers, organizations, profiles, properties, subscriptions } from './db/schema.js'
+import { clients, identities, invitations, organizationMembers, organizations, profiles, properties, subscriptions } from './db/schema.js'
 import { readPortfolio } from './db/read.js'
 import { missingMigrations } from './db/applied.js'
 import { classify, explain, rootCause } from './db/fault.js'
@@ -31,7 +31,8 @@ import {
   updateMember, updateProperty, updateReminders, voidPayment, waiveCharge, withdrawNotice,
   type Workspace,
 } from './mutations.js'
-import { dayOrNull } from './validate.js'
+import { asBody, day, dayOrNull, oneOf } from './validate.js'
+import { PLANS } from '../src/lib/plans.js'
 import type { Client, Property, TeamMember } from '../src/lib/types.js'
 import { MAX_FILE_BYTES } from '../src/lib/types.js'
 import { ALL_PERMISSIONS, type Permission } from '../src/lib/rbac.js'
@@ -52,7 +53,7 @@ import {
   assertSignupAllowed, createWorkspace, defaultOrganization, signUp,
   BadPermission, acceptInvitation, invitationByToken, inviteMember, membershipsFor,
   openInvitations, permissionMatrix, resetPermissions, revokeInvitation, seatUsage,
-  setRolePermission, subscriptionOpen,
+  inviteTenant, setRolePermission, subscriptionOpen, withdrawTenantInvitation,
 } from './workspace.js'
 import { SsoError, configuredProviders } from './oidc.js'
 
@@ -140,7 +141,7 @@ export function createApp(db: Db, driver: string) {
         .from(subscriptions).where(eq(subscriptions.organizationId, membership.organizationId))
       if (!sub || !subscriptionOpen(sub, dayIn(viewer.timezone))) {
         throw new NoSubscription(sub?.status === 'trialing'
-          ? 'Your free trial has ended. Everything is still here to read; choose a plan to make changes again.'
+          ? 'Your free trial has ended. Everything is still here to read. Contact Altier to choose a plan and make changes again.'
           : sub?.status === 'past_due'
             ? 'This workspace has an unpaid invoice, so it is read-only until that is settled.'
             : 'This workspace has no active subscription, so it is read-only.')
@@ -1258,9 +1259,25 @@ export function createApp(db: Db, driver: string) {
       res.json({ portal: await portalLogins(tx, w) })
     }))
 
+  /* The way most tenants come in: a link that opens their own record and
+     lets them choose the password. */
+  app.post('/api/clients/:id/portal-invitation', requirePermission('edit:clients'),
+    inWorkspace(async (tx, w, req, res) => {
+      const [client] = await tx.select({ id: clients.id, email: clients.email }).from(clients)
+        .where(and(eq(clients.id, param(req, 'id')), eq(clients.organizationId, w.organizationId)))
+      if (!client) throw new NotFound('That client was not found.')
+      const { token } = await inviteTenant(tx, w.organizationId, requireViewer(req).profile.id, client)
+      res.json({ link: `${originOf(req)}/#/join/${token}`, portal: await portalLogins(tx, w) })
+    }))
+
+  /** Closes a login, or withdraws the link that would have opened one. */
   app.delete('/api/clients/:id/portal', requirePermission('edit:clients'),
     inWorkspace(async (tx, w, req, res) => {
-      await revokePortalAccess(tx, w, param(req, 'id'))
+      const [client] = await tx.select({ id: clients.id }).from(clients)
+        .where(and(eq(clients.id, param(req, 'id')), eq(clients.organizationId, w.organizationId)))
+      if (!client) throw new NotFound('That client was not found.')
+      const withdrawn = await withdrawTenantInvitation(tx, w.organizationId, client.id)
+      if (!withdrawn) await revokePortalAccess(tx, w, client.id)
       res.json({ portal: await portalLogins(tx, w) })
     }))
 
@@ -1270,8 +1287,8 @@ export function createApp(db: Db, driver: string) {
     }))
 
   /** Which client records have a login, and whether it can be used yet. */
-  const portalLogins = (tx: Db, w: Workspace) =>
-    tx.select({
+  const portalLogins = async (tx: Db, w: Workspace) => {
+    const logins = await tx.select({
       clientId: organizationMembers.clientId,
       memberId: organizationMembers.id,
       email: profiles.email,
@@ -1288,13 +1305,30 @@ export function createApp(db: Db, driver: string) {
         eq(organizationMembers.organizationId, w.organizationId),
         eq(organizationMembers.role, 'tenant'),
       ))
+    const waiting = await tx.select({
+      clientId: invitations.clientId, email: invitations.email, expiresAt: invitations.expiresAt,
+    })
+      .from(invitations)
+      .innerJoin(clients, eq(clients.id, invitations.clientId))
+      .where(and(
+        eq(invitations.organizationId, w.organizationId),
+        eq(invitations.status, 'pending'),
+        sql`${invitations.expiresAt} > now()`,
+      ))
+    return [
+      ...logins.map((l) => ({ ...l, invited: false })),
+      ...waiting.map((i) => ({
+        clientId: i.clientId, memberId: null, email: i.email, hasPassword: false, invited: true,
+        since: i.expiresAt.toISOString().slice(0, 10),
+      })),
+    ]
+  }
 
   /* --------------------------- super admin --------------------------- *
    * Altier's own support desk. One flag on one profile, set by hand in
    * the database and reachable through nothing a customer can press.
-   * Deliberately read-only and deliberately thin: it lists workspaces and
-   * their size so support can answer "how big is this account", and it
-   * does not open anybody's records.
+   * Deliberately thin: it lists workspaces and their size, sets the plan
+   * each is on, and does not open anybody's records.
    * ------------------------------------------------------------------- */
 
   const requireSuperAdmin = (req: Authed) => {
@@ -1308,9 +1342,7 @@ export function createApp(db: Db, driver: string) {
     return viewer
   }
 
-  app.get('/api/admin/organizations', route(async (req: Authed, res) => {
-    requireSuperAdmin(req)
-    const rows = await db.select({
+  const listOrganizations = () => db.select({
       id: organizations.id,
       name: organizations.name,
       slug: organizations.slug,
@@ -1318,6 +1350,7 @@ export function createApp(db: Db, driver: string) {
       plan: subscriptions.plan,
       status: subscriptions.status,
       seatLimit: subscriptions.seatLimit,
+      trialEndsAt: subscriptions.trialEndsAt,
       members: sql<number>`(
         select count(*)::int from organization_members om
         where om.organization_id = ${organizations.id} and om.role <> 'tenant'
@@ -1333,7 +1366,29 @@ export function createApp(db: Db, driver: string) {
       .from(organizations)
       .leftJoin(subscriptions, eq(subscriptions.organizationId, organizations.id))
       .orderBy(organizations.createdAt)
-    res.json({ organizations: rows })
+
+  app.get('/api/admin/organizations', route(async (req: Authed, res) => {
+    requireSuperAdmin(req)
+    res.json({ organizations: await listOrganizations() })
+  }))
+
+  /* Putting a customer on the plan they have paid for. There is no card
+     payment in the product, so this is the only way a trial becomes a
+     subscription; without it every workspace ends its first week
+     read-only for good. */
+  app.put('/api/admin/organizations/:id/subscription', route(async (req: Authed, res) => {
+    requireSuperAdmin(req)
+    const body = asBody(req.body, 'a subscription')
+    const plan = oneOf(body.plan, 'a plan', ['starter', 'professional', 'enterprise'] as const)
+    const status = oneOf(body.status, 'a status', ['trialing', 'active', 'past_due', 'cancelled'] as const)
+    const trialEndsAt = status === 'trialing' ? day(body.trialEndsAt, 'the day the trial ends') : null
+    const [org] = await db.select({ id: organizations.id }).from(organizations)
+      .where(eq(organizations.id, String(req.params.id)))
+    if (!org) throw new NotFound('That workspace was not found.')
+    const next = { plan, status, trialEndsAt, seatLimit: PLANS[plan].seats, updatedAt: new Date() }
+    await db.insert(subscriptions).values({ organizationId: org.id, ...next })
+      .onConflictDoUpdate({ target: subscriptions.organizationId, set: next })
+    res.json({ organizations: await listOrganizations() })
   }))
 
   app.put('/api/settings/business', requirePermission('manage:settings'),
@@ -1405,7 +1460,7 @@ export function createApp(db: Db, driver: string) {
     }
     const violation = chain.find((m) => /violates .*constraint/i.test(m))
     // A request the parser turned away is not a fault worth a stack trace.
-    if (!((err as { status?: number }).status && (err as { status: number }).status < 500)) console.error(err)
+    if (!((err as { status?: number }).status && (err as unknown as { status: number }).status < 500)) console.error(err)
     /* A row-level policy saying no is a refusal, not a fault. It used to
        fall through to the 500 below and arrive with the statement and its
        parameters attached. The database's own words name tables and

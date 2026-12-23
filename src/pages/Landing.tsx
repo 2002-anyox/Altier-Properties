@@ -11,7 +11,8 @@ import {
 } from '../components/landing/Mockups.js'
 import { cx, useEscape } from '../components/ui'
 import { goTo } from '../lib/hash.js'
-import { seatsLabel } from '../lib/plans.js'
+import { CONTACT_EMAIL } from '../lib/contact.js'
+import { TRIAL_DAYS, seatsLabel } from '../lib/plans.js'
 import { EASE } from '../lib/motion.js'
 
 /* ------------------------------------------------------------------ *
@@ -23,8 +24,8 @@ import { EASE } from '../lib/motion.js'
  * like a different product than the one behind it is a promise broken
  * before anybody has signed in.
  *
- * PRICES ARE PLACEHOLDERS — see PLANS below. The seat numbers are real
- * (they match server/workspace.ts); the money is not.
+ * No price is shown, because none has been set: a figure here would be
+ * an offer. The seat numbers are real and come from lib/plans.ts.
  * ------------------------------------------------------------------ */
 
 /* --------------------------- smooth scroll -------------------------- */
@@ -51,7 +52,7 @@ const FEATURES = [
   {
     icon: Building2,
     title: 'Property and unit management',
-    body: 'Hold apartments, houses, villas, serviced flats, short-stay listings and commercial space in a single portfolio. Each property carries its own letting model, rent or nightly rate, assigned manager, amenities, photographs and paperwork, so everything about a unit lives in one record rather than four.',
+    body: 'Hold apartments, houses, villas, serviced flats, short-stay listings and commercial space in a single portfolio. Each property carries its own letting model, rent or nightly rate, assigned manager, amenities, owner and paperwork, so everything about a unit lives in one record rather than four.',
   },
   {
     icon: CalendarRange,
@@ -66,12 +67,12 @@ const FEATURES = [
   {
     icon: Receipt,
     title: 'Rent, invoice and payment tracking',
-    body: 'Charges take their figures from the property itself, so an agreement cannot quietly bill somebody the wrong rent. Rent, advances, deposits, booking fees, utilities, service charges, late fees and maintenance recharges each have their own type, and payments are recorded against them by bank transfer, card, mobile money or cash.',
+    body: 'Charges take their figures from the property itself, so an agreement cannot quietly bill somebody the wrong rent. Rent, advances, deposits, booking fees, utilities, service charges, late fees and maintenance recharges each have their own type, and payments are recorded against them by mobile money, bank transfer, card or cash, each with a numbered receipt.',
   },
   {
     icon: Bell,
     title: 'Due-date reminders and notifications',
-    body: 'Decide how much warning you want for rent falling due, a lease approaching its end, a guest arriving or departing, a unit standing empty, or a job nearing its target date. Altier raises each one on that schedule, and observes quiet hours if you would rather not hear from it in the evening.',
+    body: 'Decide how much warning you want for rent falling due, a lease approaching its end, a guest arriving or departing, a unit standing empty, or a job nearing its target date. Altier raises each one on that schedule inside your workspace. When rent is late it writes the reminder for you, ready to send from your own WhatsApp, messages or email.',
   },
   {
     icon: KeyRound,
@@ -109,7 +110,7 @@ const OUTCOMES = [
   {
     value: 'Nothing missed',
     label: 'No rent left uninvoiced',
-    body: 'Every charge carries its own due date and chases itself, so arrears appear as a figure you can act on this week rather than something you discover at the end of the quarter.',
+    body: 'Rent is raised each month for every running agreement, and arrears appear as a figure you can act on this week rather than something you discover at the end of the quarter.',
   },
   {
     value: 'Fewer empty days',
@@ -134,80 +135,41 @@ const STEPS = [
   },
   {
     title: 'Invite your team and add clients',
-    body: 'Send your colleagues an invitation and choose the role each of them holds. Tenants and guests can be given portal access to their own records, and they never count against your seat allowance.',
+    body: 'Create an invitation link for each colleague and choose the role they hold. Tenants and guests can be given portal access to their own records, and they never count against your seat allowance.',
   },
   {
     title: 'Track occupancy, payments and activity',
-    body: 'Occupancy, payments, arrivals, maintenance and documents all move as your team works, in one live picture. Nothing needs to be reconciled at the end of the month, because nothing was ever kept in two places.',
+    body: 'Occupancy, payments, arrivals, maintenance and documents all move as your team works, in one live picture. Owner statements and rent reports come from the same records.',
   },
 ]
 
 const SHOWCASE = [
-  { id: 'dashboard', label: 'Dashboard', file: 'Altier Properties — Dashboard', render: () => <DashboardPreview />, note: 'The state of the whole portfolio on one screen: occupancy, rent collected, units ready to let, and what falls due over the coming week.' },
-  { id: 'calendar', label: 'Availability', file: 'Altier Properties — Availability', render: () => <CalendarPreview />, note: 'Every unit set against every night, so you can see at a glance what is let, what is reserved, and exactly where the gaps fall.' },
-  { id: 'client', label: 'Client', file: 'Altier Properties — A. Mugisha', render: () => <ClientPreview />, note: 'A single view of one client: the home they occupy, the terms they agreed, and every charge that has been raised against them.' },
-  { id: 'payments', label: 'Payments', file: 'Altier Properties — Payments', render: () => <PaymentsPreview />, note: 'What has been collected, what is still outstanding, and which invoices are due to be chased next.' },
-  { id: 'team', label: 'Team', file: 'Altier Properties — Team & access', render: () => <TeamPreview />, note: 'The permissions held by each role, edited by you and enforced by the database rather than by the interface.' },
+  { id: 'dashboard', label: 'Dashboard', file: 'Altier Properties: Dashboard', render: () => <DashboardPreview />, note: 'The state of the whole portfolio on one screen: occupancy, rent collected, units ready to let, and what falls due over the coming week.' },
+  { id: 'calendar', label: 'Availability', file: 'Altier Properties: Availability', render: () => <CalendarPreview />, note: 'Every unit set against every night, so you can see at a glance what is let, what is reserved, and exactly where the gaps fall.' },
+  { id: 'client', label: 'Client', file: 'Altier Properties: A. Mugisha', render: () => <ClientPreview />, note: 'A single view of one client: the home they occupy, the terms they agreed, and every charge that has been raised against them.' },
+  { id: 'payments', label: 'Payments', file: 'Altier Properties: Payments', render: () => <PaymentsPreview />, note: 'What has been collected, what is still outstanding, and which invoices are due to be chased next.' },
+  { id: 'team', label: 'Team', file: 'Altier Properties: Team & access', render: () => <TeamPreview />, note: 'The permissions held by each role, edited by you and enforced by the database rather than by the interface.' },
 ]
 
-/* PLACEHOLDER PRICING — the money is invented and must be set before this
-   goes in front of anybody.
-   
-   The seat counts are not invented: they come from src/lib/plans.ts, the
-   same definition the server reads when it refuses an invitation past the
-   limit, so this page cannot promise a seat the product will not give.
-   
-   Properties are deliberately unlimited on every plan. The product meters
-   seats, not properties, and advertising a cap it does not enforce would
-   be a promise the app does not keep — if you want property limits, they
-   have to exist in the code before they appear here. */
+/* The seat counts come from src/lib/plans.ts, the definition the server
+   reads when it refuses an invitation past the limit, so this page cannot
+   promise a seat the product will not give. Seats are the only thing the
+   plans differ in, so that is the only difference listed. */
 const PLANS = [
-  {
-    name: 'Starter',
-    price: '$29',
-    cadence: 'per month',
-    blurb: 'For a landlord managing a handful of properties.',
-    seats: seatsLabel('starter'),
-    featured: false,
-    includes: [
-      'Unlimited properties and units',
-      'Tenant, guest and client records',
-      'Rent, invoices and payment tracking',
-      'Due-date reminders and notifications',
-      'Tenant portals, which never take a seat',
-    ],
-  },
-  {
-    name: 'Professional',
-    price: '$79',
-    cadence: 'per month',
-    blurb: 'For agencies and managers running a full portfolio.',
-    seats: seatsLabel('professional'),
-    featured: true,
-    includes: [
-      'Everything in Starter',
-      'Short stays, with check-in and check-out',
-      'Maintenance board with estimated and final costs',
-      'Revenue, occupancy and collection reporting',
-      'Editable roles and permissions',
-      'Google map with a pin on every property',
-    ],
-  },
-  {
-    name: 'Enterprise',
-    price: 'Talk to us',
-    cadence: '',
-    blurb: 'For groups running several portfolios, or keeping more than one landlord’s books.',
-    seats: seatsLabel('enterprise'),
-    featured: false,
-    includes: [
-      'Everything in Professional',
-      'Multiple workspaces under one login',
-      'Single sign-on with Google and Apple',
-      'Priority support',
-      'Assisted onboarding and data import',
-    ],
-  },
+  { id: 'starter', name: 'Starter', blurb: 'For a landlord managing their own properties.' },
+  { id: 'professional', name: 'Professional', blurb: 'For agencies and managers with a team.' },
+  { id: 'enterprise', name: 'Enterprise', blurb: 'For large teams that need no limit on staff.' },
+] as const
+
+const INCLUDED = [
+  'Unlimited properties and units',
+  'Long lets, leases and short stays',
+  'Invoices, payments and numbered receipts',
+  'Tenant portals, which never take a seat',
+  'Repairs, from report to final cost',
+  'Owner statements and rental tax estimates',
+  'Roles and permissions you can edit',
+  'More than one workspace under one login',
 ]
 
 const FAQ = [
@@ -228,8 +190,8 @@ const FAQ = [
     a: 'Both, through the same set of records. The agreement form adapts to the kind of let you are creating and asks only for what it genuinely requires: a departure date and arrival times for a short stay, months paid up front and a notice period for an open-ended rental, and a fixed term for a lease.',
   },
   {
-    q: 'Is my data really mine?',
-    a: 'It is. Your workspace begins empty rather than pre-filled with samples, so there is never any question about whose figures are on the screen. If the platform cannot reach your database, it tells you so plainly and shows nothing at all rather than falling back on invented numbers.',
+    q: 'Does the workspace start empty?',
+    a: 'Yes. There are no sample records, so every figure on the screen is yours. If Altier cannot load your records it says so and shows nothing.',
   },
   {
     q: 'What currency and calendar does it use?',
@@ -481,7 +443,7 @@ export default function Landing() {
               className="relative mx-auto mt-14 max-w-5xl sm:mt-16"
             >
               <div className="absolute -inset-x-6 -bottom-6 -top-3 rounded-[2rem] bg-white/[0.04] blur-xl" aria-hidden />
-              <Frame label="Altier Properties — Dashboard" className="relative">
+              <Frame label="Altier Properties: Dashboard" className="relative">
                 <DashboardPreview />
               </Frame>
             </motion.div>
@@ -718,74 +680,48 @@ export default function Landing() {
             <Reveal className="mx-auto max-w-2xl text-center">
               <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-ink">Pricing</p>
               <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[38px]">
-                Pay for the people, not the doors.
+                Plans by team size, not by property.
               </h2>
               <p className="mt-4 text-[15px] leading-relaxed text-ink-secondary">
-                Every plan includes unlimited properties and units. What differs between them is
-                how many colleagues can work alongside you, and tenants and guests are never
-                counted among them.
+                Every plan has every feature. They differ only in how many colleagues can work
+                alongside you, and tenants and guests are never counted.
               </p>
             </Reveal>
 
-            <RevealGroup as="ul" className="mt-14 grid items-start gap-5 lg:grid-cols-3">
+            <RevealGroup as="ul" className="mt-14 grid gap-5 lg:grid-cols-3">
               {PLANS.map((plan) => (
-                <motion.li
-                  key={plan.name}
-                  variants={revealItem}
-                  className={cx(
-                    /* A card of ordinary page surface on a dark band — see
-                       .on-light in index.css. */
-                    'on-light relative flex h-full flex-col rounded-2xl border p-6 transition-[transform,box-shadow] duration-300 ease-premium sm:p-7',
-                    plan.featured
-                      ? 'border-gold/45 bg-surface-card shadow-lift lg:-mt-4 lg:pb-10'
-                      : 'border-line bg-surface-card shadow-card hover:-translate-y-0.5 hover:shadow-lift',
-                  )}
-                >
-                  {plan.featured && (
-                    <span className="absolute -top-3 left-6 rounded-full bg-gold px-3 py-1 text-[11px] font-bold uppercase tracking-[0.1em] text-navy-950">
-                      Most chosen
-                    </span>
-                  )}
-                  <h3 className="font-display text-[19px] font-semibold text-ink">{plan.name}</h3>
-                  <p className="mt-1.5 text-[13px] text-ink-muted">{plan.blurb}</p>
-
-                  <p className="mt-6 flex items-baseline gap-1.5">
-                    <span className="tnum font-display text-[34px] font-semibold leading-none text-ink">{plan.price}</span>
-                    {plan.cadence && <span className="text-[13px] text-ink-muted">{plan.cadence}</span>}
-                  </p>
-                  <p className="mt-3 inline-flex w-fit items-center gap-1.5 rounded-full bg-gold-soft px-2.5 py-1 text-[11.5px] font-semibold text-gold-ink">
-                    {plan.seats}
-                  </p>
-
-                  <ul className="mt-6 flex-1 space-y-2.5">
-                    {plan.includes.map((line) => (
-                      <li key={line} className="flex gap-2.5 text-[13.5px] leading-relaxed text-ink-secondary">
-                        <Check size={15} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden />
-                        <span>{line}</span>
-                      </li>
-                    ))}
-                  </ul>
-
+                <motion.li key={plan.name} variants={revealItem} className="card flex h-full flex-col p-6 sm:p-7">
+                  <h3 className="text-[15px] font-semibold text-ink">{plan.name}</h3>
+                  <p className="mt-3 font-display text-[28px] font-semibold leading-none text-ink">{seatsLabel(plan.id)}</p>
+                  <p className="mt-3 flex-1 text-[13.5px] leading-relaxed text-ink-secondary">{plan.blurb}</p>
                   <button
-                    onClick={plan.name === 'Enterprise' ? signIn : startFree}
-                    className={cx(
-                      'mt-8 h-11 w-full rounded-xl text-[14px] font-semibold transition-[background-color,transform] duration-200 active:scale-[0.985]',
-                      plan.featured
-                        ? 'bg-gold text-navy-950 shadow-card hover:bg-gold-strong'
-                        : 'border border-line bg-surface-card text-ink hover:border-line-strong hover:bg-surface-inset',
-                    )}
+                    onClick={startFree}
+                    className="mt-7 h-11 w-full rounded-xl border border-line bg-surface-card text-[14px] font-semibold text-ink transition-[background-color,transform] duration-200 hover:border-line-strong hover:bg-surface-inset active:scale-[0.985]"
                   >
-                    {plan.name === 'Enterprise' ? 'Talk to us' : `Start on ${plan.name}`}
+                    Start free
                   </button>
                 </motion.li>
               ))}
             </RevealGroup>
 
             <Reveal delay={0.05}>
+              <h3 className="mt-12 text-[15px] font-semibold text-ink">In every plan</h3>
+              <ul className="mt-4 grid gap-x-8 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+                {INCLUDED.map((line) => (
+                  <li key={line} className="flex gap-2.5 text-[13.5px] leading-relaxed text-ink-secondary">
+                    <Check size={15} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden />
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+            </Reveal>
+
+            <Reveal delay={0.05}>
               <p className="mt-8 text-center text-[12.5px] leading-relaxed text-ink-muted">
-                You can move up whenever your team outgrows its seats. Altier tells you as you
-                approach the limit rather than at the moment an invitation is refused, and
-                nothing is lost in the meantime.
+                Every workspace is free for {TRIAL_DAYS} days, with no card.
+                {CONTACT_EMAIL
+                  ? <> Then tell us the plan you want and we agree the price: <a className="font-medium text-gold-ink underline-offset-2 hover:underline" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.</>
+                  : ' Your records stay readable after that, and you choose a plan to carry on.'}
               </p>
             </Reveal>
           </div>
@@ -797,7 +733,7 @@ export default function Landing() {
             <Reveal className="text-center">
               <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-ink">Questions</p>
               <h2 className="mt-3 font-display text-[28px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[38px]">
-                Questions we are asked most often.
+                Before you start.
               </h2>
             </Reveal>
 
@@ -854,7 +790,7 @@ export default function Landing() {
         {/* ---------------------------- footer ------------------------- */}
         <footer className="on-dark border-t border-white/10 bg-surface-rail pb-10 pt-16">
           <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
-            <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))]">
+            <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_repeat(2,minmax(0,1fr))]">
               <div>
                 <Wordmark />
                 <p className="mt-5 max-w-xs text-[13px] leading-relaxed text-[rgb(var(--c-text-onrail-muted))]">
@@ -865,9 +801,8 @@ export default function Landing() {
               </div>
 
               {[
-                { heading: 'Product', links: [['Features', '#features'], ['Pricing', '#pricing'], ['FAQ', '#faq'], ['Start free', '#/signup'], ['Sign in', '#/signin']] },
-                { heading: 'Support', links: [['Help centre', '#faq'], ['Getting started', '#product'], ['Status', '#top'], ['Contact', 'mailto:hello@altierproperties.com']] },
-                { heading: 'Company', links: [['Privacy policy', '#privacy'], ['Terms of service', '#terms'], ['Security', '#top'], ['Careers', '#top']] },
+                { heading: 'Product', links: [['Features', '#features'], ['Pricing', '#pricing'], ['FAQ', '#faq']] },
+                { heading: 'Your account', links: [['Start free', '#/signup'], ['Sign in', '#/signin'], ...(CONTACT_EMAIL ? [['Contact', `mailto:${CONTACT_EMAIL}`]] : [])] },
               ].map((group) => (
                 <div key={group.heading}>
                   <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.14em] text-[rgb(var(--c-text-onrail))]">{group.heading}</h2>
@@ -892,26 +827,6 @@ export default function Landing() {
               <p className="text-[12px] text-[rgb(var(--c-text-onrail-muted))]">
                 © {new Date().getFullYear()} Altier Properties. All rights reserved.
               </p>
-              <ul className="flex items-center gap-2">
-                {[
-                  ['X', 'M13.7 10.6 20.4 3h-1.6l-5.8 6.6L8.3 3H3l7 10.1L3 21h1.6l6.1-7 4.9 7H21l-7.3-10.4Zm-2.2 2.4-.7-1L5.2 4.2h2.4l4.5 6.5.7 1 5.9 8.4h-2.4L11.5 13Z'],
-                  ['LinkedIn', 'M6.94 5A1.94 1.94 0 1 1 3.06 5a1.94 1.94 0 0 1 3.88 0ZM3.3 8.4h3.4V21H3.3V8.4Zm5.6 0h3.24v1.72h.05c.45-.86 1.56-1.77 3.2-1.77 3.42 0 4.05 2.25 4.05 5.18V21h-3.4v-6.1c0-1.46-.03-3.33-2.03-3.33-2.03 0-2.34 1.59-2.34 3.23V21H8.9V8.4Z'],
-                  ['Instagram', 'M12 2.2c3.2 0 3.58.01 4.85.07 1.17.05 1.8.25 2.23.41.56.22.96.48 1.38.9.42.42.68.82.9 1.38.16.42.36 1.06.41 2.23.06 1.27.07 1.65.07 4.85s-.01 3.58-.07 4.85c-.05 1.17-.25 1.8-.41 2.23-.22.56-.48.96-.9 1.38-.42.42-.82.68-1.38.9-.42.16-1.06.36-2.23.41-1.27.06-1.65.07-4.85.07s-3.58-.01-4.85-.07c-1.17-.05-1.8-.25-2.23-.41a3.8 3.8 0 0 1-1.38-.9 3.8 3.8 0 0 1-.9-1.38c-.16-.42-.36-1.06-.41-2.23C2.21 15.58 2.2 15.2 2.2 12s.01-3.58.07-4.85c.05-1.17.25-1.8.41-2.23.22-.56.48-.96.9-1.38.42-.42.82-.68 1.38-.9.42-.16 1.06-.36 2.23-.41C8.42 2.21 8.8 2.2 12 2.2Zm0 5.8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0 6.6a2.6 2.6 0 1 1 0-5.2 2.6 2.6 0 0 1 0 5.2Zm5.1-6.75a.94.94 0 1 1-1.87 0 .94.94 0 0 1 1.87 0Z'],
-                ].map(([label, path]) => (
-                  <li key={label}>
-                    <a
-                      href="#top"
-                      onClick={scrollTo('top')}
-                      aria-label={`Altier Properties on ${label}`}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 text-[rgb(var(--c-text-onrail-muted))] transition-colors duration-200 hover:border-white/25 hover:text-[rgb(var(--c-text-onrail))]"
-                    >
-                      <svg viewBox="0 0 24 24" className="h-[15px] w-[15px]" aria-hidden>
-                        <path d={path} fill="currentColor" />
-                      </svg>
-                    </a>
-                  </li>
-                ))}
-              </ul>
             </div>
           </div>
         </footer>

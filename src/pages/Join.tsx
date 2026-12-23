@@ -115,8 +115,8 @@ export default function Join({ token }: { token: string }) {
               </h1>
               <p className="mt-2.5 text-[13px] leading-relaxed text-ink-secondary">
                 You have been invited as {roleLabel(offer.role as never).toLowerCase()}
-                {offer.title ? `, ${offer.title.toLowerCase()}` : ''}. This link was sent
-                to <span className="text-ink">{offer.email}</span> and works once.
+                {offer.title && offer.role !== 'tenant' ? `, ${offer.title.toLowerCase()}` : ''}. This link is
+                for <span className="text-ink">{offer.email}</span> and works once.
               </p>
 
               <form onSubmit={accept} className="mt-6 grid gap-4">
@@ -132,7 +132,7 @@ export default function Join({ token }: { token: string }) {
                     <Field
                       label="Choose a password"
                       id="jn-password"
-                      hint="At least 10 characters. Length beats punctuation."
+                      hint="At least 10 characters."
                     >
                       <Input
                         id="jn-password" type="password" autoComplete="new-password"
@@ -145,9 +145,8 @@ export default function Join({ token }: { token: string }) {
                 {hasAccount && (
                   <>
                     <p className="rounded-xl border border-line bg-surface-inset/60 px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-secondary">
-                      There is already an Altier account at that address. Accepting adds this
-                      workspace to it, so it asks you to show the account is yours — a link
-                      can be passed on, and holding one is not the same as owning the address.
+                      There is already an Altier account at that address. Enter its password to
+                      show it is yours, and this workspace is added to it.
                     </p>
                     <Field
                       label="That account's password"

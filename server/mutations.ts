@@ -915,9 +915,8 @@ export async function grantPortalAccess(
   }).from(sql`(select 1) as one`)
   if (taken) {
     throw new Conflict(
-      `${email} already has an Altier account. Portal access creates a new `
-      + 'login, so it cannot use that address — give this record an address '
-      + 'of its own, or ask them to sign in with the account they have.',
+      `${email} already has an Altier account, so a password cannot be set for it here. `
+      + 'Create a link instead, and they can open it with the account they have.',
     )
   }
   const profileId = await createProfile(db, {
@@ -970,17 +969,13 @@ export async function revokePortalAccess(db: Db, w: Workspace, clientId: string)
 async function retirePortalLogin(
   db: Db, w: Workspace, membership: { id: string; profileId: string },
 ) {
-  const [elsewhere] = await db.select({ n: sql<number>`count(*)::int` })
-    .from(t.organizationMembers)
-    .where(and(
-      eq(t.organizationMembers.profileId, membership.profileId),
-      ne(t.organizationMembers.id, membership.id),
-    ))
-  const [linked] = await db.select({ n: sql<number>`count(*)::int` })
-    .from(t.identities)
-    .where(eq(t.identities.profileId, membership.profileId))
+  /* Asked through a function that sees every workspace. As this caller
+     the answer was always no, and the account went with everything else
+     its owner used it for. */
+  const [{ alone }] = await db.select({ alone: sql<boolean>`altier_only_here(${membership.profileId})` })
+    .from(sql`(select 1) as one`)
 
-  if ((elsewhere?.n ?? 0) === 0 && (linked?.n ?? 0) === 0) {
+  if (alone) {
     /* The account exists for this record and nothing else, so it goes.
        Order matters and is easy to get wrong: a profile is visible to
        this caller *because* of the membership, so deleting the membership
