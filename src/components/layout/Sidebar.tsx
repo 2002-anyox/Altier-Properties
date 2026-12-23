@@ -60,17 +60,17 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
                           <motion.span
                             layoutId="rail-active"
                             transition={spring}
-                            className="absolute inset-0 rounded-xl bg-accent/[0.18] ring-1 ring-inset ring-accent/30"
+                            className="absolute inset-0 rounded-xl bg-white/[0.07] ring-1 ring-inset ring-white/[0.06]"
                           />
                         )}
                         {active && (
                           <motion.span
                             layoutId="rail-marker"
                             transition={spring}
-                            className="absolute left-0 top-1/2 h-5 w-[2.5px] -translate-y-1/2 rounded-r-full bg-accent"
+                            className="absolute left-0 top-1/2 h-5 w-[2.5px] -translate-y-1/2 rounded-r-full bg-gold"
                           />
                         )}
-                        <Icon size={17} className={clsx('relative z-10 shrink-0 transition-colors', active ? 'text-accent-text' : 'text-current')} />
+                        <Icon size={17} className={clsx('relative z-10 shrink-0 transition-colors', active ? 'text-gold-text' : 'text-current')} />
                         <span className="relative z-10 flex-1 truncate">{t(item.labelKey)}</span>
                         {badge > 0 && (
                           <span
@@ -78,7 +78,7 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
                               'tnum relative z-10 rounded-full px-1.5 py-0.5 text-[11px] font-semibold',
                               item.badge === 'overdue' || item.badge === 'maintenance'
                                 ? 'bg-status-critical-soft text-status-critical-ink'
-                                : 'bg-accent-strong text-white',
+                                : 'bg-gold text-navy-950',
                             )}
                           >
                             {badge}
@@ -96,7 +96,7 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
       <div className="border-t border-white/[0.07] px-4 py-4">
         <div className="flex items-center gap-3">
-          <Avatar name={me.name} size={34} tone="accent" />
+          <Avatar name={me.name} size={34} tone="gold" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-[13px] font-medium text-[rgb(var(--c-text-onrail))]">{me.name}</p>
             <p className="truncate text-[11.5px] text-[rgb(var(--c-text-onrail-muted))]">{roleLabel(state.role)}</p>
@@ -115,7 +115,7 @@ export function MobileSidebar({ open, onClose }: { open: boolean; onClose: () =>
         animate={{ opacity: open ? 1 : 0 }}
         transition={{ duration: 0.2 }}
         onClick={onClose}
-        className="absolute inset-0 bg-obsidian-950/55 backdrop-blur-[2px]"
+        className="absolute inset-0 bg-navy-950/55 backdrop-blur-[2px]"
       />
       <motion.div
         ref={panel} tabIndex={-1}

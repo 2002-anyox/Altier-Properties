@@ -175,7 +175,7 @@ export default function Notifications() {
                   const pri = PRIORITY_META[n.priority]
                   const link = n.entity ? linkFor(n.entity) : null
                   return (
-                    <motion.li key={n.id} variants={itemVariants} className={cx('relative transition-colors', !n.read && 'bg-accent-soft/25')}>
+                    <motion.li key={n.id} variants={itemVariants} className={cx('relative transition-colors', !n.read && 'bg-gold-soft/25')}>
                       <span className={cx('absolute inset-y-0 left-0 w-[3px]', !n.read ? pri.bar : 'bg-transparent')} aria-hidden />
                       <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:px-6">
                         <span className={cx('flex h-9 w-9 shrink-0 items-center justify-center rounded-xl', pri.chip)} aria-hidden>

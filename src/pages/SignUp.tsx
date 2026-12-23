@@ -75,7 +75,7 @@ export default function SignUp() {
   useEffect(() => { if (shown) errorRef.current?.focus() }, [shown])
 
   return (
-    <div className="on-dark rail-gradient relative isolate flex min-h-[100dvh] items-center justify-center px-5 py-10">
+    <div className="on-dark auth-ground relative isolate flex min-h-[100dvh] items-center justify-center px-5 py-10">
       <div className="brand-grid pointer-events-none absolute inset-0 -z-10" aria-hidden />
       <motion.div
         initial={{ opacity: 0, y: 14 }}
@@ -110,7 +110,7 @@ export default function SignUp() {
               'Tenant portals that never take a seat',
             ].map((line) => (
               <li key={line} className="flex items-start gap-2 text-[12.5px] leading-relaxed text-ink-secondary">
-                <Check size={14} className="mt-0.5 shrink-0 text-accent-ink" aria-hidden />
+                <Check size={14} className="mt-0.5 shrink-0 text-gold-ink" aria-hidden />
                 {line}
               </li>
             ))}
@@ -211,7 +211,7 @@ export default function SignUp() {
             <button
               type="button"
               onClick={() => goTo('#/signin')}
-              className="font-medium text-accent-ink underline-offset-2 hover:underline"
+              className="font-medium text-gold-ink underline-offset-2 hover:underline"
             >
               Sign in
             </button>

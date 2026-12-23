@@ -136,7 +136,7 @@ export default function Clients() {
                   className="card block h-full p-5 transition-[transform,box-shadow] duration-300 ease-premium hover:-translate-y-1 hover:shadow-lift"
                 >
                   <div className="flex items-start gap-3">
-                    <Avatar name={c.name} size={44} tone={c.kind === 'corporate' ? 'soft' : 'obsidian'} />
+                    <Avatar name={c.name} size={44} tone={c.kind === 'corporate' ? 'soft' : 'navy'} />
                     <div className="min-w-0 flex-1">
                       <h3 className="truncate text-[15px] font-semibold text-ink">{c.name}</h3>
                       <p className="mt-0.5 flex items-center gap-1.5 text-[12px] text-ink-muted">
@@ -147,7 +147,7 @@ export default function Clients() {
                     <Chip
                       className={cx(
                         c.status === 'active' ? 'bg-status-good-soft text-status-good-ink'
-                          : c.status === 'prospect' ? 'bg-accent-soft text-accent-ink' : 'bg-surface-inset text-ink-muted',
+                          : c.status === 'prospect' ? 'bg-gold-soft text-gold-ink' : 'bg-surface-inset text-ink-muted',
                       )}
                     >
                       {c.status === 'active' ? 'Active' : c.status === 'prospect' ? 'Prospect' : 'Past'}

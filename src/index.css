@@ -3,143 +3,143 @@
 @tailwind utilities;
 
 /* ============================================================
-   Altier Properties — design tokens, in the tualu brand palette
-
-   System Azure     #007AFF   actions, active navigation, charts
-   Cool Silver      #CCD0CF   borders and dividers, words on dark
-   Midnight Obsidian #0F172A  words on light, the rail, the dark theme
-   Slate Muted      #64748B   labels and captions
-   Cool Alabaster   #F8FAFC   the page
-
-   Azure is the only accent, and works because it is scarce: it marks
-   what can be pressed and what is selected. Status colours are the one
-   other family, kept small and never used for decoration.
+   Altier Properties — design tokens
+   Light: warm ivory planes, deep navy ink, muted gold accent
+   Dark:  deep navy planes, warm ivory ink, muted gold accent
    ============================================================ */
 
 :root {
   color-scheme: light;
 
-  --c-surface: 248 250 252;        /* #F8FAFC  Alabaster page */
-  --c-surface-card: 255 255 255;   /* #FFFFFF  cards */
-  --c-surface-raised: 255 255 255; /* #FFFFFF  popovers */
-  --c-surface-inset: 241 245 249;  /* #F1F5F9  wells, tracks */
-  --c-surface-rail: 15 23 42;      /* #0F172A  Obsidian rail */
+  --c-surface: 243 239 231;        /* #F3EFE7  page plane   */
+  --c-surface-card: 252 250 246;   /* #FCFAF6  chart/card   */
+  --c-surface-raised: 255 254 252; /* #FFFEFC  popovers     */
+  --c-surface-inset: 237 231 220;  /* #EDE7DC  wells/tracks */
+  --c-surface-rail: 15 22 32;      /* #0F1620  nav rail     */
 
-  --c-border: 220 224 226;         /* #DCE0E2  Silver, lightened for hairlines */
-  --c-border-strong: 204 208 207;  /* #CCD0CF  Cool Silver */
+  --c-border: 226 218 204;         /* #E2DACC */
+  --c-border-strong: 208 197 178;  /* #D0C5B2 */
 
-  --c-text-primary: 15 23 42;      /* #0F172A */
-  --c-text-secondary: 71 85 105;   /* #475569 */
-  /* Slate Muted is #64748B, which is 4.34:1 on the inset wells. This is
-     the same slate a shade deeper, so captions read there as well. */
-  --c-text-muted: 92 107 130;      /* #5C6B82 */
-  --c-text-onrail: 255 255 255;
-  --c-text-onrail-muted: 160 172 190; /* #A0ACBE */
+  --c-text-primary: 15 22 32;      /* #0F1620  17.4:1 on card */
+  --c-text-secondary: 71 84 100;   /* #475464   7.4:1 */
+  /* Was #7A8491, which is 3.08:1 on the inset surface — below the 4.5:1
+     body threshold, on the colour this interface uses more than any
+     other. Every figure in this block is measured against the worst of
+     the three light surfaces (card #FCFAF6, page #F3EFE7, inset #EDE7DC). */
+  --c-text-muted: 94 104 117;      /* #5E6875   4.60:1 worst */
+  --c-text-onrail: 244 239 230;    /* #F4EFE6  15.9:1 on the rail */
+  --c-text-onrail-muted: 154 166 181;
 
-  /* Azure has two jobs and they need two values. As a fill, a rule or a
-     focus ring it owes 3:1. As a word it owes 4.5:1, and white on it at
-     11px does too, so small words and small badges take the deeper one
-     the brand gives for hover. */
-  --c-accent: 0 122 255;           /* #007AFF  fills, rules, focus ring */
-  --c-accent-text: 0 98 204;       /* #0062CC  words */
-  --c-accent-strong: 0 98 204;     /* #0062CC  hover, small badges */
-  --c-accent-soft: 230 241 255;    /* #E6F1FF */
-  --c-accent-ink: 0 98 204;        /* #0062CC  words on accent-soft */
+  /* Gold has two jobs and they need two values. As a fill, a rule or a
+     focus ring it only has to clear 3:1 against what is behind it, and
+     the brand gold does. As a word it has to clear 4.5:1, and the brand
+     gold reaches only 3.06:1 on the inset surface. */
+  --c-accent: 168 124 34;          /* #A87C22  fills, rules, focus ring */
+  --c-accent-text: 126 90 20;      /* #7E5A14  5.08:1 worst — words */
+  --c-accent-strong: 138 100 24;   /* #8A6418 */
+  --c-accent-soft: 236 224 200;    /* #ECE0C8 */
+  --c-accent-ink: 92 66 14;        /* #5C420E  7.2:1 on accent-soft */
 
   /* Status has three jobs: a fill (a bar, a dot, a stripe), a soft chip
-     ground, and the word on either. */
-  --c-status-good: 21 128 61;          /* #15803D */
-  --c-status-good-soft: 224 244 231;   /* #E0F4E7 */
-  --c-status-good-ink: 22 101 52;      /* #166534 */
-  --c-status-warning: 245 158 11;      /* #F59E0B  fill only */
-  --c-status-warning-soft: 254 243 214;/* #FEF3D6 */
-  --c-status-warning-ink: 133 77 14;   /* #854D0E */
-  --c-status-serious: 234 108 60;      /* #EA6C3C  fill only */
-  --c-status-serious-soft: 253 232 222;/* #FDE8DE */
-  --c-status-serious-ink: 154 52 18;   /* #9A3412 */
-  --c-status-critical: 200 38 38;      /* #C82626 */
-  --c-status-critical-soft: 253 228 228;/* #FDE4E4 */
-  --c-status-critical-ink: 176 28 28;  /* #B01C1C */
-  --c-status-info: 0 122 255;          /* #007AFF  the accent, on purpose */
-  --c-status-info-soft: 230 241 255;   /* #E6F1FF */
-  --c-status-info-ink: 0 98 204;       /* #0062CC */
+     ground, and the word on either. Amber and coral can carry a stripe
+     and cannot carry a word — #FAB219 is 1.76:1 on a card — so the word
+     gets its own value rather than being quietly illegible. */
+  --c-status-good: 10 110 36;          /* #0A6E24  5.22:1 */
+  --c-status-good-soft: 223 237 226;   /* #DFEDE2 */
+  --c-status-good-ink: 10 110 36;      /* #0A6E24  5.31:1 on its chip */
+  --c-status-warning: 250 178 25;      /* #FAB219  fill only */
+  --c-status-warning-soft: 246 231 198;/* #F6E7C6 */
+  --c-status-warning-ink: 122 86 0;    /* #7A5600  5.40:1 / 5.43:1 on chip */
+  --c-status-serious: 236 131 90;      /* #EC835A  fill only */
+  --c-status-serious-soft: 247 224 214;/* #F7E0D6 */
+  --c-status-serious-ink: 168 71 31;   /* #A8471F  4.76:1 / 4.63:1 on chip */
+  --c-status-critical: 181 43 43;      /* #B52B2B  5.10:1 */
+  --c-status-critical-soft: 247 222 222;/* #F7DEDE */
+  --c-status-critical-ink: 181 43 43;  /* #B52B2B  4.92:1 on its chip */
+  --c-status-info: 29 85 168;          /* #1D55A8  5.85:1 */
+  --c-status-info-soft: 221 231 247;   /* #DDE7F7 */
+  --c-status-info-ink: 29 85 168;      /* #1D55A8  5.78:1 on its chip */
 
   /* A field is identified by its edge, so the edge is a control boundary
      and owes 3:1 — the hairline that separates cards owes nothing. */
-  --c-border-control: 132 145 165; /* #8491A5 */
+  --c-border-control: 156 141 112; /* #9C8D70  3.12:1 on card */
 
-  /* Charts: Azure leads, then Obsidian, a light Azure, silver and slate.
-     Told apart by lightness as well as hue. */
-  --viz-1: #007aff;
-  --viz-2: #0f172a;
-  --viz-3: #7db8ff;
-  --viz-4: #b4bdc4;
-  --viz-5: #64748b;
-  --viz-grid: #e6e9ec;
-  --viz-axis: #5c6b82;
-  --viz-surface: #ffffff;
-  --viz-good: #15803d;
-  --viz-warning: #f59e0b;
-  --viz-serious: #ea6c3c;
-  --viz-critical: #c82626;
+  /* chart roles — validated categorical set (light, surface #FCFAF6) */
+  --viz-1: #2a6fd6;
+  --viz-2: #a87c22;
+  --viz-3: #127f60;
+  --viz-4: #6f5fc0;
+  --viz-5: #b0492e;
+  --viz-grid: #e2dacc;
+  --viz-axis: #d0c5b2;
+  --viz-surface: #fcfaf6;
+  --viz-good: #0ca30c;
+  --viz-warning: #fab219;
+  --viz-serious: #ec835a;
+  --viz-critical: #d03b3b;
 
-  --c-shadow: 15 23 42;
+  --c-shadow: 26 22 14;
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  --c-surface: 15 23 42;           /* #0F172A  Obsidian */
-  --c-surface-card: 19 29 51;      /* #131D33  a card lifted just off it */
-  --c-surface-raised: 26 37 61;    /* #1A253D  popovers */
-  --c-surface-inset: 11 18 34;     /* #0B1222  wells, tracks */
-  --c-surface-rail: 11 18 34;      /* #0B1222, with a border beside it */
+  --c-surface: 10 15 23;           /* #0A0F17 */
+  --c-surface-card: 21 28 39;      /* #151C27 */
+  --c-surface-raised: 28 37 50;    /* #1C2532 */
+  --c-surface-inset: 16 22 31;     /* #10161F */
+  /* Lighter than the page, not darker. At #080C13 the rail sat 1.02:1
+     from the content behind it and simply vanished — the one gesture the
+     light theme is built on, gone for everybody in dark mode. A panel in
+     front of the page reads as a panel. */
+  --c-surface-rail: 26 36 50;      /* #1A2432  1.23:1 from the page */
 
-  --c-border: 36 48 72;            /* #243048 */
-  --c-border-strong: 56 70 97;     /* #384661 */
+  --c-border: 40 51 66;            /* #283342 */
+  --c-border-strong: 58 72 91;     /* #3A485B */
 
-  --c-text-primary: 255 255 255;
-  --c-text-secondary: 204 208 207; /* #CCD0CF  Cool Silver */
-  --c-text-muted: 152 165 185;     /* #98A5B9 */
-  --c-text-onrail: 255 255 255;
-  --c-text-onrail-muted: 160 172 190;
+  --c-text-primary: 246 242 234;   /* #F6F2EA  15.3:1 on card */
+  --c-text-secondary: 178 189 202; /* #B2BDCA   9.0:1 */
+  --c-text-muted: 137 148 162;     /* #8994A2   5.56:1 */
+  --c-text-onrail: 246 242 234;
+  --c-text-onrail-muted: 146 158 173;
 
-  --c-accent: 0 122 255;           /* #007AFF */
-  --c-accent-text: 92 170 255;     /* #5CAAFF  Azure, light enough to read */
-  --c-accent-strong: 0 98 204;     /* #0062CC  hover, small badges */
-  --c-accent-soft: 16 44 84;       /* #102C54 */
-  --c-accent-ink: 150 200 255;     /* #96C8FF */
+  --c-accent: 203 168 95;          /* #CBA85F   7.6:1 */
+  --c-accent-text: 203 168 95;     /* the same: on a dark ground it reads */
+  --c-accent-strong: 225 195 130;  /* #E1C382 */
+  --c-accent-soft: 46 40 27;       /* #2E281B */
+  --c-accent-ink: 240 226 196;
 
-  --c-status-good: 34 170 84;          /* #22AA54 */
-  --c-status-good-soft: 17 52 42;      /* #11342A */
-  --c-status-good-ink: 110 220 145;    /* #6EDC91 */
-  --c-status-warning: 245 158 11;      /* #F59E0B */
-  --c-status-warning-soft: 56 43 24;   /* #382B18 */
-  --c-status-warning-ink: 250 200 100; /* #FAC864 */
-  --c-status-serious: 236 124 80;      /* #EC7C50 */
-  --c-status-serious-soft: 60 37 34;   /* #3C2522 */
-  --c-status-serious-ink: 245 166 136; /* #F5A688 */
-  --c-status-critical: 220 60 60;      /* #DC3C3C */
-  --c-status-critical-soft: 62 28 40;  /* #3E1C28 */
-  --c-status-critical-ink: 248 150 150;/* #F89696 */
-  --c-status-info: 0 122 255;          /* #007AFF */
-  --c-status-info-soft: 16 44 84;      /* #102C54 */
-  --c-status-info-ink: 150 200 255;    /* #96C8FF */
+  --c-status-good: 44 190 76;          /* #2CBE4C  6.99:1 */
+  --c-status-good-soft: 18 48 33;      /* #123021 */
+  --c-status-good-ink: 95 217 122;     /* #5FD97A  7.95:1 on its chip */
+  --c-status-warning: 250 178 25;      /* #FAB219  9.33:1 */
+  --c-status-warning-soft: 51 40 17;   /* #332811 */
+  --c-status-warning-ink: 250 196 81;  /* #FAC451  9.01:1 on its chip */
+  --c-status-serious: 236 131 90;      /* #EC835A  6.49:1 */
+  --c-status-serious-soft: 58 35 24;   /* #3A2318 */
+  --c-status-serious-ink: 242 161 131; /* #F2A183  7.12:1 on its chip */
+  --c-status-critical: 232 96 96;      /* #E86060  5.11:1 */
+  --c-status-critical-soft: 58 29 29;  /* #3A1D1D */
+  --c-status-critical-ink: 240 138 138;/* #F08A8A  6.34:1 on its chip */
+  --c-status-info: 74 141 232;         /* #4A8DE8  5.11:1 */
+  --c-status-info-soft: 21 39 64;      /* #152740 */
+  --c-status-info-ink: 127 178 240;    /* #7FB2F0  6.83:1 on its chip */
 
-  --c-border-control: 101 118 146; /* #657692 */
+  --c-border-control: 101 119 145; /* #657791  3.75:1 on card */
 
-  --viz-1: #007aff;
-  --viz-2: #ccd0cf;
-  --viz-3: #8ec3ff;
-  --viz-4: #566580;
-  --viz-5: #8593aa;
-  --viz-grid: #243048;
-  --viz-axis: #98a5b9;
-  --viz-surface: #131d33;
-  --viz-good: #22aa54;
-  --viz-warning: #f59e0b;
-  --viz-serious: #ec7c50;
-  --viz-critical: #dc3c3c;
+  /* chart roles — validated categorical set (dark, surface #151C27) */
+  --viz-1: #4a8de8;
+  --viz-2: #b98a2e;
+  --viz-3: #159c74;
+  --viz-4: #8a79de;
+  --viz-5: #c85b3c;
+  --viz-grid: #283342;
+  --viz-axis: #3a485b;
+  --viz-surface: #151c27;
+  --viz-good: #0ca30c;
+  --viz-warning: #fab219;
+  --viz-serious: #ec835a;
+  --viz-critical: #d03b3b;
 
   --c-shadow: 0 0 0;
 }
@@ -151,6 +151,7 @@
 
   body {
     @apply bg-surface text-ink font-sans antialiased;
+    font-feature-settings: 'cv05' 1, 'ss01' 1;
     overscroll-behavior-y: none;
   }
 
@@ -167,28 +168,29 @@
     outline-offset: 2px;
     border-radius: 6px;
   }
+  [data-theme='dark'] :focus-visible { outline-color: rgb(var(--c-accent-strong)); }
 
   ::selection { background: rgb(var(--c-accent) / 0.22); }
 
-  /* Regions that are dark in both themes — the navigation rail, the
-     dashboard's income panel, the landing page's dark bands. The Azure
-     that reads as a word on white is 3:1 on Obsidian, so it lightens
-     there. Scoping it here means a component can say `text-accent-text`
-     once and be right in both places. */
+  /* Regions that are dark in both themes — the navigation rail, the navy
+     hero panel, the landing page's dark bands. Gold has to go the other
+     way on those: the value that reads on ivory is 2.4:1 on navy, and the
+     value that reads on navy is 3.1:1 on ivory. Scoping it here means a
+     component can say `text-gold-text` once and be right in both places. */
   .on-dark {
-    --c-accent-text: 92 170 255;
-    --c-text-muted: 160 172 190;
-    --c-status-good-ink: 110 220 145;
-    --c-status-critical-ink: 248 150 150;
-    --c-status-critical-soft: 62 28 40;
+    --c-accent-text: 203 168 95;   /* #CBA85F  8.7:1 on the rail */
+    --c-text-muted: 154 166 181;   /* #9AA6B5  7.4:1 on the rail */
+    --c-status-good-ink: 123 216 143;
+    --c-status-critical-ink: 240 169 169;
+    --c-status-critical-soft: 58 29 29;
   }
 
   /*
    * ...and the islands of ordinary page inside those dark bands: the
    * product mockups floating over the landing hero, the pricing cards on
    * the dark pricing band. They carry the theme's own card surface, which
-   * in light mode is white — so the inverted values above would land pale
-   * text on a pale ground.
+   * in light mode is ivory — so the inverted values above land pale text
+   * on a pale ground. Measured before this existed: 2.37:1 and 2.16:1.
    *
    * The values are the root ones restated rather than inherited, because
    * a custom property cannot be told to ignore the nearest declaration
@@ -196,19 +198,19 @@
    * both of these blocks against the surfaces they land on.
    */
   .on-dark .on-light {
-    --c-accent-text: 0 98 204;
-    --c-text-muted: 92 107 130;
-    --c-status-good-ink: 22 101 52;
-    --c-status-critical-ink: 176 28 28;
-    --c-status-critical-soft: 253 228 228;
+    --c-accent-text: 126 90 20;    /* #7E5A14 */
+    --c-text-muted: 94 104 117;    /* #5E6875 */
+    --c-status-good-ink: 10 110 36;
+    --c-status-critical-ink: 181 43 43;
+    --c-status-critical-soft: 247 222 222;
   }
 
   :root[data-theme='dark'] .on-dark .on-light {
-    --c-accent-text: 92 170 255;
-    --c-text-muted: 152 165 185;
-    --c-status-good-ink: 110 220 145;
-    --c-status-critical-ink: 248 150 150;
-    --c-status-critical-soft: 62 28 40;
+    --c-accent-text: 203 168 95;
+    --c-text-muted: 137 148 162;
+    --c-status-good-ink: 95 217 122;
+    --c-status-critical-ink: 240 138 138;
+    --c-status-critical-soft: 58 29 29;
   }
 
   ::-webkit-scrollbar { width: 10px; height: 10px; }
@@ -234,35 +236,45 @@
 
   .tnum { font-variant-numeric: tabular-nums; }
 
-  /* Obsidian with one soft Azure glow at the top. */
   .rail-gradient {
     background:
-      radial-gradient(120% 50% at 50% -12%, rgb(var(--c-accent) / 0.16), transparent 62%),
-      rgb(var(--c-surface-rail));
+      radial-gradient(120% 60% at 50% -10%, rgb(203 168 95 / 0.14), transparent 60%),
+      linear-gradient(180deg, rgb(var(--c-surface-rail)) 0%, rgb(var(--c-surface-rail)) 60%, rgb(var(--c-surface-rail) / 0.96) 100%);
   }
 
-  .accent-rule {
-    background: linear-gradient(90deg, transparent, rgb(var(--c-accent) / 0.7), transparent);
+  /* The ground behind sign-in, sign-up, invitations and loading. Navy in
+     both themes; the rail's own colour would be paler than the card on it
+     in the dark one. */
+  .auth-ground {
+    background:
+      radial-gradient(120% 60% at 50% -10%, rgb(203 168 95 / 0.14), transparent 60%),
+      #0f1620;
   }
 
-  /* The brand's faint engineering grid, for dark bands only. It fades out
-     before it reaches the words. */
+  /* A faint engineering grid, for dark bands only. It fades out before it
+     reaches the words. */
   .brand-grid {
     background-image:
-      linear-gradient(rgb(255 255 255 / 0.055) 1px, transparent 1px),
-      linear-gradient(90deg, rgb(255 255 255 / 0.055) 1px, transparent 1px);
+      linear-gradient(rgb(255 255 255 / 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(255 255 255 / 0.05) 1px, transparent 1px);
     background-size: 72px 72px;
     -webkit-mask-image: linear-gradient(180deg, #000, transparent 85%);
     mask-image: linear-gradient(180deg, #000, transparent 85%);
   }
 
-  /* The 15 degree cut taken from the emblem. One angle everywhere. */
+  /* One angle everywhere: 15 degrees. */
   .brand-slant { transform: skewX(-15deg); }
+
+  .gold-rule {
+    background: linear-gradient(90deg, transparent, rgb(var(--c-accent) / 0.55), transparent);
+  }
 
   /* Reserved for genuinely floating layers over moving content — the
      landing page's nav over a scrolling hero. It is not for the app's
      toolbar: that sits over a page which barely scrolls beneath it, so
-     the blur would cost a compositing layer and buy nothing. */
+     the blur cost a compositing layer and bought a faint ivory haze on
+     an ivory page. Built on the card surface, it is also the reason the
+     landing nav once put ivory text on an ivory pane at 2:1. */
   .glass {
     background: rgb(var(--c-surface-card) / 0.82);
     backdrop-filter: saturate(160%) blur(14px);

@@ -73,7 +73,7 @@ export default function Availability() {
       <motion.div variants={listVariants} initial="initial" animate="animate" className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <motion.div variants={itemVariants}><Tile label="Available now" value={availableNow.length} tone="good" hint="ready to let" /></motion.div>
         <motion.div variants={itemVariants}><Tile label="Occupied" value={state.properties.filter((p) => p.status === 'occupied').length} tone="info" hint="currently let" /></motion.div>
-        <motion.div variants={itemVariants}><Tile label="Reserved" value={state.properties.filter((p) => p.status === 'reserved').length} tone="warning" hint="awaiting move-in" /></motion.div>
+        <motion.div variants={itemVariants}><Tile label="Reserved" value={state.properties.filter((p) => p.status === 'reserved').length} tone="gold" hint="awaiting move-in" /></motion.div>
         <motion.div variants={itemVariants}><Tile label="Freeing up in 60 days" value={freeingUp.length} tone="default" hint="agreements ending" /></motion.div>
       </motion.div>
 
@@ -102,8 +102,8 @@ export default function Availability() {
   )
 }
 
-function Tile({ label, value, hint, tone }: { label: string; value: number; hint: string; tone: 'good' | 'info' | 'warning' | 'default' }) {
-  const bars = { good: 'bg-status-good', info: 'bg-status-info', warning: 'bg-status-warning', default: 'bg-line-strong' }
+function Tile({ label, value, hint, tone }: { label: string; value: number; hint: string; tone: 'good' | 'info' | 'gold' | 'default' }) {
+  const bars = { good: 'bg-status-good', info: 'bg-status-info', gold: 'bg-gold', default: 'bg-line-strong' }
   return (
     <div className="card card-pad relative overflow-hidden">
       <span className={cx('absolute inset-y-0 left-0 w-[3px]', bars[tone])} aria-hidden />
@@ -150,10 +150,10 @@ function Timeline({ properties, bookings, days }: { properties: Property[]; book
                   className={cx('shrink-0 border-r border-line/60 py-2 text-center last:border-r-0', d.weekend && 'bg-surface-inset/50')}
                   style={{ width: colWidth }}
                 >
-                  <p className={cx('text-[11px] uppercase tracking-wider', d.isToday ? 'text-accent-text' : 'text-ink-muted')}>
+                  <p className={cx('text-[11px] uppercase tracking-wider', d.isToday ? 'text-gold-text' : 'text-ink-muted')}>
                     {d.date.toLocaleDateString('en-GB', { weekday: 'narrow' })}
                   </p>
-                  <p className={cx('tnum mt-0.5 text-[12px] font-medium', d.isToday ? 'text-accent-text' : 'text-ink-secondary')}>{d.date.getDate()}</p>
+                  <p className={cx('tnum mt-0.5 text-[12px] font-medium', d.isToday ? 'text-gold-text' : 'text-ink-secondary')}>{d.date.getDate()}</p>
                 </div>
               ))}
             </div>
@@ -168,7 +168,7 @@ function Timeline({ properties, bookings, days }: { properties: Property[]; book
                   <div className="sticky left-0 z-10 flex w-[232px] shrink-0 items-center gap-2.5 border-r border-line bg-surface-card px-4 py-2.5">
                     <span className={cx('h-2 w-2 shrink-0 rounded-full', PROPERTY_STATUS_META[p.status].dot)} aria-hidden />
                     <Link to={`/properties/${p.id}`} className="min-w-0 flex-1">
-                      <span className="block truncate text-[12.5px] font-medium text-ink hover:text-accent-text">{p.name}</span>
+                      <span className="block truncate text-[12.5px] font-medium text-ink hover:text-gold-text">{p.name}</span>
                       <span className="block truncate text-[11px] text-ink-muted">{p.address.district}</span>
                     </Link>
                   </div>
@@ -176,7 +176,7 @@ function Timeline({ properties, bookings, days }: { properties: Property[]; book
                     {days.map((d, i) => (
                       <div
                         key={d.iso}
-                        className={cx('absolute inset-y-0 border-r border-line/50', d.weekend && 'bg-surface-inset/40', d.isToday && 'bg-accent/[0.06]')}
+                        className={cx('absolute inset-y-0 border-r border-line/50', d.weekend && 'bg-surface-inset/40', d.isToday && 'bg-gold/[0.06]')}
                         style={{ left: i * colWidth, width: colWidth }}
                       />
                     ))}
@@ -198,12 +198,12 @@ function Timeline({ properties, bookings, days }: { properties: Property[]; book
                             /* An open-ended rental has no right-hand edge to draw. */
                             openEnded ? 'rounded-l-lg rounded-r-none' : 'rounded-lg',
                             b.status === 'upcoming'
-                              ? 'bg-surface-inset text-ink-secondary ring-1 ring-line-strong'
+                              ? 'bg-gold-soft text-gold-ink ring-1 ring-gold/40'
                               : isShort
                                 ? 'bg-status-info-soft text-status-info-ink ring-1 ring-[rgb(var(--c-status-info)/0.35)]'
                                 : openEnded
-                                  ? 'bg-accent-strong text-white'
-                                  : 'bg-obsidian-900 text-white dark:bg-obsidian-700',
+                                  ? 'bg-gold text-navy-950'
+                                  : 'bg-navy-900 text-white dark:bg-navy-700',
                           )}
                           title={`${b.reference} · ${shortDate(b.start)} – ${openEnded ? 'open-ended' : shortDate(b.end ?? b.start)}`}
                         >
@@ -221,11 +221,11 @@ function Timeline({ properties, bookings, days }: { properties: Property[]; book
 
       {page.more}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line px-5 py-3">
-        <Legend className="bg-obsidian-900 dark:bg-obsidian-700" label="Fixed-term lease" />
-        <Legend className="bg-accent-strong rounded-r-none" label="Open-ended rental (runs until notice)" />
+        <Legend className="bg-navy-900 dark:bg-navy-700" label="Fixed-term lease" />
+        <Legend className="bg-gold rounded-r-none" label="Open-ended rental (runs until notice)" />
         <Legend className="bg-status-info-soft" label="Short stay" />
-        <Legend className="bg-surface-inset ring-1 ring-line-strong" label="Confirmed, not started" />
-        <Legend className="bg-accent/20" label="Today" />
+        <Legend className="bg-gold-soft ring-1 ring-gold/40" label="Confirmed, not started" />
+        <Legend className="bg-gold/20" label="Today" />
       </div>
     </Card>
   )
@@ -290,10 +290,10 @@ function MonthView({ properties, bookings: all }: { properties: Property[]; book
                   'relative min-h-[74px] border-b border-r border-line p-1.5 text-left transition-colors last:border-r-0 sm:min-h-[92px]',
                   !g.inMonth && 'bg-surface-inset/40',
                   g.isWeekend && g.inMonth && 'bg-surface-inset/25',
-                  isSelected ? 'ring-2 ring-inset ring-accent' : 'hover:bg-surface-inset/70',
+                  isSelected ? 'ring-2 ring-inset ring-gold' : 'hover:bg-surface-inset/70',
                 )}
               >
-                <span className={cx('tnum inline-flex h-6 w-6 items-center justify-center rounded-full text-[12px] font-medium', g.isToday ? 'bg-accent-strong text-white' : g.inMonth ? 'text-ink' : 'text-ink-muted/60')}>
+                <span className={cx('tnum inline-flex h-6 w-6 items-center justify-center rounded-full text-[12px] font-medium', g.isToday ? 'bg-gold text-navy-950' : g.inMonth ? 'text-ink' : 'text-ink-muted/60')}>
                   {g.day}
                 </span>
                 {g.inMonth && (
@@ -381,7 +381,7 @@ function ListView({ properties, freeingUp }: { properties: Property[]; freeingUp
                     <span className="block truncate text-[12px] text-ink-muted">{property.address.district} · {money(property.price)}{property.mode === 'short_stay' ? '/night' : '/month'}</span>
                   </span>
                   <StatusChip status={property.status} />
-                  <Chip className={inDays <= 14 ? 'bg-accent-soft text-accent-ink' : 'bg-surface-inset text-ink-secondary'}>
+                  <Chip className={inDays <= 14 ? 'bg-gold-soft text-gold-ink' : 'bg-surface-inset text-ink-secondary'}>
                     {property.availableFrom ? shortDate(property.availableFrom) : '—'} · {relativeDay(property.availableFrom ?? '')}
                   </Chip>
                 </Link>

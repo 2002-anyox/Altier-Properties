@@ -22,24 +22,24 @@ const day = (d: string | null | undefined) => (d
   : '—')
 const lines = (text: string) => esc(text).replace(/\n/g, '<br>')
 
-/* The brand's document layout: an Azure title band, Azure headings, thin
-   silver rows. Printers drop coloured grounds unless told not to, and the
-   title is white, hence print-color-adjust. */
+/* A navy title band, gold headings and rules, thin ivory rows. Printers
+   drop coloured grounds unless told not to, and the title is pale, hence
+   print-color-adjust. */
 const STYLE = `
   @page { size: A4; margin: 16mm }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact }
-  body { font: 13px/1.55 "Inter Variable", Inter, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: #0F172A; margin: 0; font-variant-numeric: tabular-nums }
+  body { font: 13px/1.55 "Inter Variable", Inter, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: #0F1620; margin: 0; font-variant-numeric: tabular-nums }
   h1, h2, h3, .who b { font-family: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", Inter, Arial, sans-serif; letter-spacing: -0.02em }
-  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; background: #007AFF; color: #fff; border-radius: 8px; padding: 18px 20px; margin-bottom: 22px }
-  h1 { font-size: 22px; line-height: 1.25; margin: 0; font-weight: 700 } h2 { font-size: 15px; margin: 22px 0 8px; color: #0062CC } h3 { font-size: 13px; margin: 16px 0 4px; color: #0062CC }
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; background: #0F1620; color: #F4EFE6; border-bottom: 3px solid #A87C22; border-radius: 8px; padding: 18px 20px; margin-bottom: 22px }
+  h1 { font-size: 22px; line-height: 1.25; margin: 0; font-weight: 700 } h2 { font-size: 15px; margin: 22px 0 8px; color: #7E5A14 } h3 { font-size: 13px; margin: 16px 0 4px; color: #7E5A14 }
   .who { font-size: 12px; font-weight: 500; text-align: right } .who b { font-size: 15px }
-  dl { display: grid; grid-template-columns: 170px 1fr; gap: 5px 16px; margin: 0 } dt, .dim { color: #64748B } dd { margin: 0 }
-  table { width: 100%; border-collapse: collapse; margin-top: 8px } th { text-align: left; font-size: 11px; font-weight: 600; color: #0062CC; border-bottom: 2px solid #007AFF; padding: 6px 8px 6px 0 }
-  td { border-bottom: 1px solid #CCD0CF; padding: 6px 8px 6px 0; vertical-align: top } td:first-child { font-weight: 600 } .n { text-align: right; white-space: nowrap }
-  tfoot td { font-weight: 700; border-bottom: 0; border-top: 1px solid #0F172A } tr { break-inside: avoid }
-  .total { margin: 18px 0; padding: 12px 14px; border: 1px solid #CCD0CF; border-left: 4px solid #007AFF; border-radius: 8px; display: flex; justify-content: space-between; font-size: 17px; font-weight: 700 }
-  .small { font-size: 11px; color: #64748B; margin-top: 24px } .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 46px } .sign div { border-top: 1px solid #0F172A; padding-top: 6px }
-  .dim { font-weight: 400 } .void { color: #B01C1C; font-weight: 700 }
+  dl { display: grid; grid-template-columns: 170px 1fr; gap: 5px 16px; margin: 0 } dt, .dim { color: #5E6875 } dd { margin: 0 }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px } th { text-align: left; font-size: 11px; font-weight: 600; color: #7E5A14; border-bottom: 2px solid #A87C22; padding: 6px 8px 6px 0 }
+  td { border-bottom: 1px solid #E2DACC; padding: 6px 8px 6px 0; vertical-align: top } td:first-child { font-weight: 600 } .n { text-align: right; white-space: nowrap }
+  tfoot td { font-weight: 700; border-bottom: 0; border-top: 1px solid #0F1620 } tr { break-inside: avoid }
+  .total { margin: 18px 0; padding: 12px 14px; border: 1px solid #E2DACC; border-left: 4px solid #A87C22; border-radius: 8px; display: flex; justify-content: space-between; font-size: 17px; font-weight: 700 }
+  .small { font-size: 11px; color: #5E6875; margin-top: 24px } .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 46px } .sign div { border-top: 1px solid #0F1620; padding-top: 6px }
+  .dim { font-weight: 400 } .void { color: #B52B2B; font-weight: 700 }
 `
 
 /** The app's own fonts, so a paper is set in the same type as the screen. */

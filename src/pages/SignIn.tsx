@@ -74,7 +74,7 @@ export default function SignIn() {
   }, [shown])
 
   return (
-    <div className="on-dark rail-gradient relative isolate flex min-h-[100dvh] items-center justify-center px-5 py-10">
+    <div className="on-dark auth-ground relative isolate flex min-h-[100dvh] items-center justify-center px-5 py-10">
       <div className="brand-grid pointer-events-none absolute inset-0 -z-10" aria-hidden />
       <motion.div
         initial={{ opacity: 0, y: 14 }}
@@ -168,7 +168,7 @@ export default function SignIn() {
                   type="button"
                   onClick={() => setHelp((v) => !v)}
                   aria-expanded={help}
-                  className="text-[12px] font-medium text-accent-ink underline-offset-2 hover:underline"
+                  className="text-[12px] font-medium text-gold-ink underline-offset-2 hover:underline"
                 >
                   Forgot password?
                 </button>
@@ -260,7 +260,7 @@ export default function SignIn() {
               <button
                 type="button"
                 onClick={() => goTo('#/signup')}
-                className="font-medium text-accent-ink underline-offset-2 hover:underline"
+                className="font-medium text-gold-ink underline-offset-2 hover:underline"
               >
                 Start a free trial
               </button>

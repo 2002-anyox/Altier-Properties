@@ -149,7 +149,7 @@ function NoWorkspace() {
 
 function Waiting() {
   return (
-    <div className="on-dark rail-gradient flex min-h-[100dvh] items-center justify-center px-6" role="status" aria-live="polite">
+    <div className="on-dark auth-ground flex min-h-[100dvh] items-center justify-center px-6" role="status" aria-live="polite">
       <motion.div
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
@@ -160,7 +160,7 @@ function Waiting() {
         <p className="text-[13px] text-ink-muted">Loading your portfolio…</p>
         <span className="h-[3px] w-40 overflow-hidden rounded-full bg-white/15" aria-hidden>
           <motion.span
-            className="block h-full w-1/3 rounded-full bg-accent"
+            className="block h-full w-1/3 rounded-full bg-gold"
             animate={{ x: ['-100%', '300%'] }}
             transition={{ duration: 1.1, repeat: Infinity, ease: 'easeInOut' }}
           />

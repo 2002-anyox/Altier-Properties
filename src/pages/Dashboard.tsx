@@ -121,10 +121,10 @@ export default function Dashboard() {
       <motion.div variants={listVariants} initial="initial" animate="animate" className="grid gap-4 lg:grid-cols-3">
         {showMoney && (
           <motion.div variants={listVariants} className="lg:col-span-1">
-            <div className="on-dark card relative h-full overflow-hidden bg-obsidian-900 p-6 text-[rgb(var(--c-text-onrail))] dark:bg-surface-card dark:ring-1 dark:ring-inset dark:ring-accent/25">
-              <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-accent/10 blur-3xl" aria-hidden />
+            <div className="on-dark card relative h-full overflow-hidden bg-navy-900 p-6 text-[rgb(var(--c-text-onrail))] dark:bg-surface-card dark:ring-1 dark:ring-inset dark:ring-gold/25">
+              <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-gold/10 blur-3xl" aria-hidden />
               <div className="relative">
-                <p className="text-[13px] font-medium text-accent-text">Income earned this month</p>
+                <p className="text-[13px] font-medium text-gold-text">Income earned this month</p>
                 <p
                   className="mt-4 text-[clamp(34px,3.4vw,44px)] font-semibold leading-none tracking-[-0.03em] text-white dark:text-ink"
                   title={money(kpis.recurringRevenue)}
@@ -181,7 +181,7 @@ export default function Dashboard() {
           <StatTile
             label="Total properties" value={String(kpis.totalProperties)} rawValue={kpis.totalProperties}
             footnote={`${properties.filter((p) => p.mode !== 'short_stay').length} for rent · ${properties.filter((p) => p.mode === 'short_stay').length} short stay`}
-            to="/properties" icon={<Building2 size={15} />} tone="accent"
+            to="/properties" icon={<Building2 size={15} />} tone="gold"
           />
           <StatTile
             label="Occupied units" value={String(kpis.occupiedUnits)} rawValue={kpis.occupiedUnits}
@@ -322,7 +322,7 @@ export default function Dashboard() {
             <CardHeader
               title="Needs chasing"
               subtitle={`${money(kpis.overdueAmount)} outstanding`}
-              action={<Link to="/payments?status=overdue" className="text-[12.5px] font-medium text-accent-text link-underline">View all</Link>}
+              action={<Link to="/payments?status=overdue" className="text-[12.5px] font-medium text-gold-text link-underline">View all</Link>}
             />
             <div className="mt-3 flex-1">
               {overdue.length === 0 ? (
@@ -363,7 +363,7 @@ export default function Dashboard() {
           <CardHeader
             title="Arrivals & departures"
             subtitle="Next seven days"
-            action={<Link to="/bookings" className="text-[12.5px] font-medium text-accent-text link-underline">All agreements</Link>}
+            action={<Link to="/bookings" className="text-[12.5px] font-medium text-gold-text link-underline">All agreements</Link>}
           />
           <div className="mt-3 flex-1">
             {movements.length === 0 ? (
@@ -407,7 +407,7 @@ export default function Dashboard() {
             <CardHeader
               title="Open maintenance"
               subtitle={`${kpis.openMaintenance} job${kpis.openMaintenance === 1 ? '' : 's'}`}
-              action={<Link to="/maintenance" className="text-[12.5px] font-medium text-accent-text link-underline">Open board</Link>}
+              action={<Link to="/maintenance" className="text-[12.5px] font-medium text-gold-text link-underline">Open board</Link>}
             />
             <ul className="mt-4 space-y-3 px-5 pb-5 sm:px-6">
               {maintenanceStages.map((s) => (
@@ -416,7 +416,7 @@ export default function Dashboard() {
                     <span className="text-[12.5px] text-ink-secondary">{s.label}</span>
                     <span className="tnum text-[12.5px] font-semibold text-ink">{s.count}</span>
                   </div>
-                  <Meter value={s.count} max={Math.max(1, kpis.openMaintenance)} tone="accent" label={`${s.label}: ${s.count} jobs`} />
+                  <Meter value={s.count} max={Math.max(1, kpis.openMaintenance)} tone="gold" label={`${s.label}: ${s.count} jobs`} />
                 </li>
               ))}
             </ul>
@@ -426,7 +426,7 @@ export default function Dashboard() {
             <CardHeader
               title="Becoming available"
               subtitle="Next 45 days"
-              action={<Link to="/availability" className="text-[12.5px] font-medium text-accent-text link-underline">Calendar</Link>}
+              action={<Link to="/availability" className="text-[12.5px] font-medium text-gold-text link-underline">Calendar</Link>}
             />
             {freeingUp.length === 0 ? (
               <div className="px-5 pb-5 pt-3 text-[13px] text-ink-muted sm:px-6">
@@ -441,7 +441,7 @@ export default function Dashboard() {
                         <span className="block truncate text-[13px] font-medium text-ink">{property.name}</span>
                         <span className="block truncate text-[11.5px] text-ink-muted">{property.address.district}</span>
                       </span>
-                      <Chip className={inDays <= 14 ? 'bg-accent-soft text-accent-ink' : 'bg-surface-inset text-ink-secondary'}>
+                      <Chip className={inDays <= 14 ? 'bg-gold-soft text-gold-ink' : 'bg-surface-inset text-ink-secondary'}>
                         {inDays === 0 ? 'Now' : `${inDays} day${inDays === 1 ? '' : 's'}`}
                       </Chip>
                     </Link>
@@ -458,7 +458,7 @@ export default function Dashboard() {
           <CardHeader
             title="Due in the next fortnight"
             subtitle="The next few charges falling due"
-            action={<Link to="/payments" className="text-[12.5px] font-medium text-accent-text link-underline">All payments</Link>}
+            action={<Link to="/payments" className="text-[12.5px] font-medium text-gold-text link-underline">All payments</Link>}
           />
           <div className="scroll-x mt-3">
             <table className="w-full min-w-[640px] text-left text-[13px]">
@@ -503,7 +503,7 @@ function Row({
     <div>
       <div className="flex items-baseline justify-between gap-3">
         <span className="text-[12.5px] text-[rgb(var(--c-text-onrail-muted))] dark:text-ink-muted">{label}</span>
-        <span className={cx('tnum text-[13.5px] font-semibold', tone === 'critical' ? 'text-status-critical-ink' : 'text-white dark:text-ink')}>{value}</span>
+        <span className={cx('tnum text-[13.5px] font-semibold', tone === 'critical' ? 'text-[#F0A9A9]' : 'text-white dark:text-ink')}>{value}</span>
       </div>
       {note && (
         <p className="mt-0.5 text-[11px] leading-snug text-[rgb(var(--c-text-onrail-muted))] opacity-80 dark:text-ink-muted">{note}</p>
@@ -511,7 +511,7 @@ function Row({
       {meter !== undefined && (
         <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/10 dark:bg-surface-inset">
           <motion.div
-            className="h-full rounded-full bg-accent"
+            className="h-full rounded-full bg-gold"
             initial={{ width: 0 }}
             animate={{ width: `${Math.min(100, meter)}%` }}
             transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}

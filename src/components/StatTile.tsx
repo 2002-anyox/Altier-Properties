@@ -22,7 +22,7 @@ export function StatTile({
   trendColor?: string
   to?: string
   footnote?: string
-  tone?: 'default' | 'critical' | 'good' | 'accent'
+  tone?: 'default' | 'critical' | 'good' | 'gold'
   icon?: React.ReactNode
 }) {
   const display =
@@ -33,7 +33,7 @@ export function StatTile({
     default: 'before:bg-line',
     critical: 'before:bg-status-critical',
     good: 'before:bg-status-good',
-    accent: 'before:bg-accent',
+    gold: 'before:bg-gold',
   }
 
   const body = (

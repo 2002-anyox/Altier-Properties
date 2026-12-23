@@ -98,7 +98,7 @@ export default function Settings() {
             {state.member && (
               <Card className="card-pad lg:col-span-2">
                 <h3 className="flex items-center gap-2 text-[15px] font-semibold text-ink">
-                  <KeyRound size={16} className="text-accent-text" /> Your password
+                  <KeyRound size={16} className="text-gold-text" /> Your password
                 </h3>
                 <p className="mt-2 max-w-xl text-[13px] leading-relaxed text-ink-secondary">
                   {state.hasPassword
@@ -149,7 +149,7 @@ export default function Settings() {
             {state.member && ssoProviders.length > 0 && (
               <Card className="card-pad lg:col-span-2">
                 <h3 className="flex items-center gap-2 text-[15px] font-semibold text-ink">
-                  <Link2 size={16} className="text-accent-text" /> Linked sign-in accounts
+                  <Link2 size={16} className="text-gold-text" /> Linked sign-in accounts
                 </h3>
                 <p className="mt-2 max-w-xl text-[13px] leading-relaxed text-ink-secondary">
                   A linked account is another way into <em>this</em> account. It never creates a
@@ -230,7 +230,7 @@ export default function Settings() {
 
             <Card className="card-pad">
               <div className="flex items-center gap-3">
-                <Avatar name={me.name} size={52} tone="obsidian" />
+                <Avatar name={me.name} size={52} tone="navy" />
                 <div className="min-w-0">
                   <p className="truncate text-[15px] font-semibold text-ink">{me.name}</p>
                   <p className="truncate text-[12.5px] text-ink-muted">{roleLabel(state.role)}</p>
@@ -258,7 +258,7 @@ export default function Settings() {
           <div className="grid gap-4 lg:grid-cols-3">
             <Card className="card-pad lg:col-span-2">
               <h3 className="flex items-center gap-2 text-[15px] font-semibold text-ink">
-                <Globe2 size={16} className="text-accent-text" /> Where you operate
+                <Globe2 size={16} className="text-gold-text" /> Where you operate
               </h3>
               <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-ink-secondary">
                 Region sets how dates and numbers are written. Currency sets what amounts are shown in on this
@@ -324,7 +324,7 @@ export default function Settings() {
 
             <Card className="card-pad">
               <h3 className="flex items-center gap-2 text-[15px] font-semibold text-ink">
-                <Coins size={16} className="text-accent-text" /> Conversion
+                <Coins size={16} className="text-gold-text" /> Conversion
               </h3>
               <p className="mt-2 text-[13px] leading-relaxed text-ink-secondary">
                 Everything is recorded in Ugandan shillings. Choosing another currency only changes what you see.
@@ -348,7 +348,7 @@ export default function Settings() {
                 </div>
               </dl>
               {state.currency !== BASE_CURRENCY && (
-                <p className="mt-4 rounded-lg border border-accent/40 bg-accent-soft/40 p-3 text-[12px] leading-relaxed text-accent-ink">
+                <p className="mt-4 rounded-lg border border-gold/40 bg-gold-soft/40 p-3 text-[12px] leading-relaxed text-gold-ink">
                   This is a fixed rate built into Altier, not today's market rate. Use it as a guide, and
                   bill, receipt and report in shillings.
                 </p>
@@ -360,13 +360,13 @@ export default function Settings() {
         {tab === 'roles' && (
           <div className="grid gap-4">
             <Card className="card-pad">
-              <h3 className="flex items-center gap-2 text-[15px] font-semibold text-ink"><ShieldCheck size={16} className="text-accent-text" /> What each role can do</h3>
+              <h3 className="flex items-center gap-2 text-[15px] font-semibold text-ink"><ShieldCheck size={16} className="text-gold-text" /> What each role can do</h3>
               <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-ink-secondary">
                 Your role decides what you can see and change. An owner can adjust what each role is allowed to do.
               </p>
               <p className="mt-4 inline-flex items-center gap-2 rounded-xl border border-line bg-surface-inset/60 px-3.5 py-2.5 text-[13px] text-ink-secondary">
                 Signed in as <span className="font-medium text-ink">{state.member?.name}</span>
-                <Chip className="bg-accent-soft text-accent-ink">{roleLabel(state.role)}</Chip>
+                <Chip className="bg-gold-soft text-gold-ink">{roleLabel(state.role)}</Chip>
               </p>
             </Card>
 
@@ -457,7 +457,7 @@ export default function Settings() {
         {tab === 'appearance' && (
           <div className="grid max-w-2xl gap-4">
             <Card className="card-pad">
-              <h3 className="flex items-center gap-2 text-[15px] font-semibold text-ink"><Palette size={16} className="text-accent-text" /> Theme</h3>
+              <h3 className="flex items-center gap-2 text-[15px] font-semibold text-ink"><Palette size={16} className="text-gold-text" /> Theme</h3>
               <p className="mt-2 text-[13px] leading-relaxed text-ink-secondary">
                 Applies to this device.
               </p>
@@ -481,23 +481,23 @@ export default function Settings() {
                       onClick={() => setThemeChoice(choice)}
                       className={cx(
                         'rounded-2xl border p-4 text-left transition-all duration-200',
-                        chosen ? 'border-accent ring-2 ring-accent/25' : 'border-line hover:border-line-strong',
+                        chosen ? 'border-gold ring-2 ring-gold/25' : 'border-line hover:border-line-strong',
                       )}
                     >
                       <span className="flex items-center gap-2 text-[13px] font-medium text-ink">
                         {choice === 'system' ? <Laptop size={15} /> : choice === 'light' ? <Sun size={15} /> : <Moon size={15} />}
-                        {choice === 'system' ? 'System' : choice === 'light' ? 'Light' : 'Dark'}
+                        {choice === 'system' ? 'System' : choice === 'light' ? 'Ivory' : 'Midnight'}
                       </span>
-                      <span className={cx('mt-3 flex h-14 overflow-hidden rounded-lg border border-line', shows === 'light' ? 'bg-[#F8FAFC]' : 'bg-[#0F172A]')}>
-                        <span className={cx('w-1/3', shows === 'light' ? 'bg-[#0F172A]' : 'bg-[#0B1222]')} />
+                      <span className={cx('mt-3 flex h-14 overflow-hidden rounded-lg border border-line', shows === 'light' ? 'bg-[#F3EFE7]' : 'bg-[#0A0F17]')}>
+                        <span className={cx('w-1/3', shows === 'light' ? 'bg-[#0F1620]' : 'bg-[#151C27]')} />
                         <span className="flex-1 p-2">
-                          <span className={cx('block h-2 w-3/4 rounded', shows === 'light' ? 'bg-[#CCD0CF]' : 'bg-[#384661]')} />
-                          <span className="mt-1.5 block h-2 w-1/2 rounded bg-accent/70" />
+                          <span className={cx('block h-2 w-3/4 rounded', shows === 'light' ? 'bg-[#D8CFBE]' : 'bg-[#283342]')} />
+                          <span className="mt-1.5 block h-2 w-1/2 rounded bg-gold/70" />
                         </span>
                       </span>
                       {choice === 'system' && (
                         <span className="mt-2 block text-[12px] text-ink-muted">
-                          Follows your device. Now {theme === 'dark' ? 'dark' : 'light'}.
+                          Follows your device. Now {theme === 'dark' ? 'Midnight' : 'Ivory'}.
                         </span>
                       )}
                     </button>
@@ -550,7 +550,7 @@ function PermissionBox({
           allowed
             ? 'bg-status-good-soft text-status-good-ink'
             : 'bg-surface-inset',
-          locked && 'ring-1 ring-accent/40',
+          locked && 'ring-1 ring-gold/40',
         )}
       >
         {allowed && <Check size={12} strokeWidth={3} />}
@@ -567,7 +567,7 @@ function PermissionBox({
       onClick={() => setPermission(role, permission, !allowed)}
       className={cx(
         'inline-flex h-5 w-5 items-center justify-center rounded-md transition-colors',
-        'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
+        'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold',
         allowed
           ? 'bg-status-good-soft text-status-good-ink hover:bg-status-good-soft'
           : 'bg-surface-inset hover:bg-line',
@@ -590,7 +590,7 @@ function BusinessForm() {
   return (
     <Card className="card-pad max-w-3xl">
       <h3 className="flex items-center gap-2 text-[15px] font-semibold text-ink">
-        <Building2 size={16} className="text-accent-text" /> Your business
+        <Building2 size={16} className="text-gold-text" /> Your business
       </h3>
       <p className="mt-2 text-[13px] leading-relaxed text-ink-secondary">
         Printed on receipts, invoices, agreements and owner statements, and shown to tenants when they sign in.

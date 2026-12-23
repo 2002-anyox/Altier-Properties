@@ -86,8 +86,7 @@ at the route and on individual actions and figures. Switch role from the avatar 
 
 ## Design
 
-- **Palette** — the tualu brand: Obsidian, white and Alabaster, Cool Silver borders, and System Azure as
-  the only accent, in a fully theme-aware token system (`src/index.css`).
+- **Palette** — deep charcoal-navy, warm ivory, muted gold, in a fully theme-aware token system.
   Both light and dark are first-class; the dark theme is a designed set of values, not an inversion.
 - **Typography** — Plus Jakarta Sans for headings, Inter for the interface and all data, both
   served with the app. Large figures

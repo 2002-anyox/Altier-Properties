@@ -32,7 +32,7 @@ export function Frame({
       aria-label={`Illustration: the ${label} screen in Altier Properties`}
       /* `on-light`: this frame carries the page's own card surface, and it
          floats inside a band that is dark in both themes. Without it the
-         inverted text values from .on-dark land on white. */
+         inverted text values from .on-dark land on ivory. */
       className={cx('on-light overflow-hidden rounded-2xl border border-line bg-surface-card shadow-lift', className)}
     >
       <div aria-hidden className="flex items-center gap-2 border-b border-line bg-surface-inset/70 px-4 py-2.5">
@@ -50,11 +50,11 @@ export function Frame({
 
 function Tile({
   label, value, note, tone = 'ink',
-}: { label: string; value: string; note?: string; tone?: 'ink' | 'good' | 'accent' | 'critical' }) {
+}: { label: string; value: string; note?: string; tone?: 'ink' | 'good' | 'gold' | 'critical' }) {
   const tones = {
     ink: 'text-ink',
     good: 'text-status-good-ink',
-    accent: 'text-accent-ink',
+    gold: 'text-gold-ink',
     critical: 'text-status-critical-ink',
   }
   return (
@@ -66,10 +66,10 @@ function Tile({
   )
 }
 
-function Pill({ children, tone }: { children: React.ReactNode; tone: 'good' | 'warning' | 'info' | 'critical' | 'muted' }) {
+function Pill({ children, tone }: { children: React.ReactNode; tone: 'good' | 'gold' | 'info' | 'critical' | 'muted' }) {
   const tones = {
     good: 'bg-status-good-soft text-status-good-ink',
-    warning: 'bg-status-warning-soft text-status-warning-ink',
+    gold: 'bg-gold-soft text-gold-ink',
     info: 'bg-status-info-soft text-status-info-ink',
     critical: 'bg-status-critical-soft text-status-critical-ink',
     muted: 'bg-surface-inset text-ink-muted',
@@ -114,19 +114,19 @@ function RevenueChart({ height = 96 }: { height?: number }) {
       <svg viewBox={`0 0 ${w} ${height}`} className="h-auto w-full" role="img" aria-label="Collected rent, rising across twelve months">
         <defs>
           <linearGradient id={`fill-${id}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--viz-1)" stopOpacity="0.28" />
-            <stop offset="100%" stopColor="var(--viz-1)" stopOpacity="0" />
+            <stop offset="0%" stopColor="var(--viz-2)" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="var(--viz-2)" stopOpacity="0" />
           </linearGradient>
         </defs>
         {[0.25, 0.5, 0.75].map((f) => (
           <line key={f} x1="0" x2={w} y1={height * f} y2={height * f} stroke="var(--viz-grid)" strokeWidth="1" />
         ))}
         <path d={area} fill={`url(#fill-${id})`} />
-        <path d={line} fill="none" stroke="var(--viz-1)" strokeWidth="2" strokeLinecap="round" />
+        <path d={line} fill="none" stroke="var(--viz-2)" strokeWidth="2" strokeLinecap="round" />
         <circle
           cx={w - 2}
           cy={height - (COLLECTED[11]! / (Math.max(...COLLECTED) * 1.12)) * (height - 4) - 2}
-          r="3.5" fill="var(--viz-1)" stroke="var(--viz-surface)" strokeWidth="2"
+          r="3.5" fill="var(--viz-2)" stroke="var(--viz-surface)" strokeWidth="2"
         />
       </svg>
       <div className="mt-1.5 flex justify-between px-0.5 text-[9.5px] text-ink-muted" aria-hidden>
@@ -144,7 +144,7 @@ export function DashboardPreview({ compact = false }: { compact?: boolean }) {
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         <Tile label="Occupancy" value="94%" note="22 of 24 let" tone="good" />
         <Tile label="Collected" value="88.4M" note="this month, UGX" />
-        <Tile label="Available" value="2" note="ready to let" tone="accent" />
+        <Tile label="Available" value="2" note="ready to let" tone="gold" />
         <Tile label="Due in 7 days" value="6" note="4.2M outstanding" tone="critical" />
       </div>
 
@@ -161,13 +161,13 @@ export function DashboardPreview({ compact = false }: { compact?: boolean }) {
           <p className="mb-2.5 text-[11.5px] font-semibold text-ink">Upcoming payments</p>
           <ul className="space-y-2.5">
             {[
-              ['Unit 4B · advance', 'in 2 days', 'warning'],
+              ['Unit 4B · advance', 'in 2 days', 'gold'],
               ['Riverside 2A · rent', 'in 5 days', 'muted'],
               ['Garden Court · rent', 'in 9 days', 'muted'],
             ].map(([what, when, tone]) => (
               <li key={what} className="flex items-center justify-between gap-2">
                 <span className="min-w-0 truncate text-[11.5px] text-ink-secondary">{what}</span>
-                <Pill tone={tone as 'warning' | 'muted'}>{when}</Pill>
+                <Pill tone={tone as 'gold' | 'muted'}>{when}</Pill>
               </li>
             ))}
           </ul>
@@ -193,7 +193,7 @@ const UNITS = ['Kololo 4B', 'Riverside 2A', 'Garden Court', 'Hillside 7']
 const CELL = [
   'bg-surface-inset',
   'bg-status-info-soft',
-  'bg-accent/60',
+  'bg-gold/60',
   'bg-status-serious-soft',
 ]
 const CELL_LABEL = ['free', 'let', 'reserved', 'turnaround']
@@ -236,7 +236,7 @@ export function ClientPreview() {
   return (
     <div className="p-3.5 sm:p-4">
       <div className="flex items-start gap-3">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-obsidian-900 text-[13px] font-semibold text-[rgb(var(--c-text-onrail))]" aria-hidden>
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-navy-900 text-[13px] font-semibold text-[rgb(var(--c-text-onrail))]" aria-hidden>
           AM
         </span>
         <div className="min-w-0 flex-1">
@@ -262,12 +262,12 @@ export function ClientPreview() {
       <ul className="space-y-1.5">
         {[['Advance · 3 months', '7,500,000', 'good', 'Paid'],
           ['Refundable deposit', '2,500,000', 'good', 'Paid'],
-          ['December rent', '2,500,000', 'warning', 'Due']].map(([what, amount, tone, status]) => (
+          ['December rent', '2,500,000', 'gold', 'Due']].map(([what, amount, tone, status]) => (
           <li key={what} className="flex items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2">
             <span className="min-w-0 truncate text-[11.5px] text-ink-secondary">{what}</span>
             <span className="flex shrink-0 items-center gap-2">
               <span className="tnum text-[11.5px] text-ink">{amount}</span>
-              <Pill tone={tone as 'good' | 'warning'}>{status}</Pill>
+              <Pill tone={tone as 'good' | 'gold'}>{status}</Pill>
             </span>
           </li>
         ))}
@@ -279,9 +279,9 @@ export function ClientPreview() {
 /* ---------------------- payments and reminders --------------------- */
 
 export function PaymentsPreview() {
-  const rows: Array<[string, string, string, 'good' | 'warning' | 'critical' | 'info']> = [
+  const rows: Array<[string, string, string, 'good' | 'gold' | 'critical' | 'info']> = [
     ['ALT-INV-5012', 'Kololo 4B', 'Paid', 'good'],
-    ['ALT-INV-5013', 'Riverside 2A', 'Due in 2 days', 'warning'],
+    ['ALT-INV-5013', 'Riverside 2A', 'Due in 2 days', 'gold'],
     ['ALT-INV-5014', 'Garden Court', 'Overdue 4 days', 'critical'],
     ['ALT-INV-5015', 'Hillside 7', 'Upcoming', 'info'],
   ]
@@ -347,7 +347,7 @@ export function TeamPreview() {
                     <span
                       className={cx(
                         'inline-flex h-[15px] w-[15px] items-center justify-center rounded-[5px] border',
-                        on ? 'border-accent bg-accent text-white' : 'border-line-strong bg-surface-card',
+                        on ? 'border-gold bg-gold text-white' : 'border-line-strong bg-surface-card',
                       )}
                       role="img"
                       aria-label={`${role} ${on ? 'can' : 'cannot'} ${ABILITIES[i]}`}

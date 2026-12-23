@@ -66,7 +66,7 @@ export function useLastSignIn(): string | null {
 
 function LastUsed() {
   return (
-    <span className="ml-auto shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent-ink">
+    <span className="ml-auto shrink-0 rounded-full bg-gold-soft px-2 py-0.5 text-[11px] font-semibold text-gold-ink">
       Last used
     </span>
   )
@@ -117,7 +117,7 @@ export function SsoButtons({
               : undefined}
             className={cx(
               'flex w-full items-center gap-3 px-3 text-[14px] font-medium transition-colors',
-              'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
+              'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold',
               disabled && 'cursor-not-allowed opacity-55',
               isGoogle
                 ? 'border border-line-strong bg-white text-[#1f1f1f] hover:bg-[#f8f9fa] dark:border-[#8e918f] dark:bg-[#131314] dark:text-[#e3e3e3] dark:hover:bg-[#1c1c1d]'

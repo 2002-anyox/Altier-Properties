@@ -141,7 +141,7 @@ export function CommandPalette() {
         <div className="fixed inset-0 z-[85] flex items-start justify-center p-4 pt-[10vh] sm:pt-[14vh]">
           <motion.div
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={swift}
-            onClick={() => setPaletteOpen(false)} className="absolute inset-0 bg-obsidian-950/55 backdrop-blur-[3px]"
+            onClick={() => setPaletteOpen(false)} className="absolute inset-0 bg-navy-950/55 backdrop-blur-[3px]"
           />
           <motion.div
             variants={popVariants} initial="initial" animate="animate" exit="exit"
@@ -188,7 +188,7 @@ export function CommandPalette() {
                               active ? 'bg-surface-inset' : 'hover:bg-surface-inset/60',
                             )}
                           >
-                            <span className={cx('shrink-0', active ? 'text-accent-text' : 'text-ink-muted')}>{c.icon}</span>
+                            <span className={cx('shrink-0', active ? 'text-gold-text' : 'text-ink-muted')}>{c.icon}</span>
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-[13.5px] font-medium text-ink">{c.label}</span>
                               <span className="block truncate text-[11.5px] text-ink-muted">{c.hint}</span>

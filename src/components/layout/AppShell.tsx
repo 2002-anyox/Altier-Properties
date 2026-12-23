@@ -33,7 +33,7 @@ export function AppShell() {
         {t('action.skip')}
       </a>
 
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] border-r border-transparent dark:border-line lg:block">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] shadow-rail lg:block">
         <SidebarContent />
       </aside>
 

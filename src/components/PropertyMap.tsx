@@ -10,11 +10,11 @@ import { PROPERTY_STATUS_META, cx } from './ui'
 /* The pin colours match the status chips. A map that colours "occupied"
    differently from the badge next to it is two facts, not one. */
 const PIN_COLOUR: Record<PropertyStatus, string> = {
-  available: '#15803D',
-  occupied: '#007AFF',
-  reserved: '#F59E0B',
-  maintenance: '#EA6C3C',
-  inactive: '#64748B',
+  available: '#0CA30C',
+  occupied: '#2A6FD6',
+  reserved: '#A87C22',
+  maintenance: '#EC835A',
+  inactive: '#6B7889',
 }
 
 /**
@@ -237,7 +237,7 @@ export function PinPicker({
               : 'Click the map to place the pin.'}
           </span>
           {address?.trim() && (
-            <button type="button" onClick={find} disabled={looking || !api} className="font-medium text-accent-ink underline-offset-2 hover:underline disabled:opacity-50">
+            <button type="button" onClick={find} disabled={looking || !api} className="font-medium text-gold-ink underline-offset-2 hover:underline disabled:opacity-50">
               {looking ? 'Looking…' : 'Find the address'}
             </button>
           )}

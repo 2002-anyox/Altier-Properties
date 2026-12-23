@@ -69,7 +69,7 @@ export function TabBar({ onOpenNav }: { onOpenNav: () => void }) {
                   /* 56px, comfortably past the 44 Apple asks for, and the
                      whole cell is the target rather than just the glyph. */
                   'relative flex h-14 flex-col items-center justify-center gap-1 px-1 transition-colors',
-                  isActive ? 'text-accent-text' : 'text-ink-muted',
+                  isActive ? 'text-gold-text' : 'text-ink-muted',
                 )}
               >
                 {({ isActive }) => (
@@ -81,7 +81,7 @@ export function TabBar({ onOpenNav }: { onOpenNav: () => void }) {
                       aria-hidden
                       className={clsx(
                         'absolute inset-x-5 top-0 h-[2px] rounded-full transition-opacity',
-                        isActive ? 'bg-accent opacity-100' : 'opacity-0',
+                        isActive ? 'bg-gold opacity-100' : 'opacity-0',
                       )}
                     />
                     <span className="relative">
@@ -90,7 +90,7 @@ export function TabBar({ onOpenNav }: { onOpenNav: () => void }) {
                           bright one in dark, so the ink flips with it: white is
                           6.28:1 on the first and 3.35:1 on the second. */}
                       {badge > 0 && (
-                        <span className="tnum absolute -right-2 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-status-critical px-1 text-[11px] font-bold leading-none text-white">
+                        <span className="tnum absolute -right-2 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-status-critical px-1 text-[11px] font-bold leading-none text-white dark:text-navy-950">
                           {badge > 9 ? '9+' : badge}
                           <span className="sr-only"> needing attention</span>
                         </span>

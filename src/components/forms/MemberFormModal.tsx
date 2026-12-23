@@ -194,7 +194,7 @@ function PropertyAssignment({
           >
             <input
               type="checkbox"
-              className="h-4 w-4 accent-[rgb(var(--c-accent))]"
+              className="h-4 w-4 accent-[rgb(var(--c-gold))]"
               checked={chosen.includes(p.id)}
               onChange={() => toggle(p.id)}
             />

@@ -66,7 +66,7 @@ export default function Join({ token }: { token: string }) {
   }
 
   return (
-    <div className="on-dark rail-gradient relative isolate flex min-h-[100dvh] items-center justify-center px-5 py-10">
+    <div className="on-dark auth-ground relative isolate flex min-h-[100dvh] items-center justify-center px-5 py-10">
       <div className="brand-grid pointer-events-none absolute inset-0 -z-10" aria-hidden />
       <motion.div
         initial={{ opacity: 0, y: 14 }}
@@ -108,7 +108,7 @@ export default function Join({ token }: { token: string }) {
 
           {offer && (
             <>
-              <span className="mb-4 flex h-10 w-10 items-center justify-center rounded-full bg-accent-soft text-accent-ink" aria-hidden>
+              <span className="mb-4 flex h-10 w-10 items-center justify-center rounded-full bg-gold-soft text-gold-ink" aria-hidden>
                 <UserCheck size={19} />
               </span>
               <h1 className="font-display text-[22px] font-semibold leading-tight text-ink">
