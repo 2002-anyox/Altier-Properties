@@ -90,7 +90,7 @@ export async function seed(db: Db) {
       ${t.communications}, ${t.clientDocuments}, ${t.clientProperties}, ${t.clients},
       ${t.occupancySpells}, ${t.propertyDocuments}, ${t.propertyNotes},
       ${t.propertyAmenities}, ${t.properties}, ${t.memberProperties},
-      ${t.invitationProperties}, ${t.invitations}, ${t.organizationMembers},
+      ${t.invitationProperties}, ${t.invitations}, ${t.signIns}, ${t.organizationMembers},
       ${t.profiles}, ${t.reminderSettings}, ${t.subscriptions}, ${t.organizations}
     RESTART IDENTITY CASCADE
   `)

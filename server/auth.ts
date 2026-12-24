@@ -12,7 +12,7 @@
  * ------------------------------------------------------------------ */
 
 import {
-  createHash, randomBytes, scrypt as scryptCb, timingSafeEqual,
+  createHash, randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual,
 } from 'node:crypto'
 import { promisify } from 'node:util'
 import { and, eq, lt, sql } from 'drizzle-orm'
@@ -104,18 +104,32 @@ export function rejectPassword(password: string, member: { name: string; email: 
 /** The row holds this, never the token, so the table is not a key ring. */
 const digest = (token: string) => createHash('sha256').update(token).digest('hex')
 
+/** How somebody came to be signed in, as the owner's history shows it. */
+export type SignInMethod =
+  | 'password' | 'google' | 'apple' | 'signup' | 'invitation' | 'switched' | 'password_changed'
+
 export async function createSession(
-  db: Db, profileId: string, organizationId: string | null, userAgent?: string,
+  db: Db, profileId: string, organizationId: string | null, method: SignInMethod, userAgent?: string,
 ) {
   const token = randomBytes(TOKEN_BYTES).toString('base64url')
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86_400_000)
-  await db.insert(t.sessions).values({
-    tokenHash: digest(token),
-    profileId,
-    organizationId,
-    expiresAt,
-    userAgent: userAgent?.slice(0, 300) ?? null,
-  })
+  const until = expiresAt.toISOString()
+  const agent = userAgent?.slice(0, 300) ?? null
+  /* The key and the record of it, in one statement so neither exists
+     without the other. Somebody in no workspace gets only the key: there
+     is no owner whose history it belongs in. */
+  await db.execute(sql`
+    WITH entry AS (
+      INSERT INTO sign_ins (id, organization_id, profile_id, name, email, role, method, user_agent, expires_at)
+      SELECT ${`si-${randomUUID()}`}, m.organization_id, p.id, p.name, p.email, m.role,
+             ${method}, ${agent}::text, ${until}::timestamptz
+      FROM organization_members m JOIN profiles p ON p.id = m.profile_id
+      WHERE m.profile_id = ${profileId} AND m.organization_id = ${organizationId}::text AND m.status = 'active'
+      RETURNING id
+    )
+    INSERT INTO sessions (token_hash, profile_id, organization_id, expires_at, user_agent, sign_in_id)
+    VALUES (${digest(token)}, ${profileId}, ${organizationId}::text, ${until}::timestamptz, ${agent}::text,
+            (SELECT id FROM entry))`)
   // Opportunistic sweep; expired rows are dead weight and a small risk.
   await db.delete(t.sessions).where(lt(t.sessions.expiresAt, new Date()))
   return { token, expiresAt }
@@ -138,6 +152,7 @@ export async function readSession(db: Db, token: string | undefined): Promise<Vi
     profile: t.profiles,
     expiresAt: t.sessions.expiresAt,
     lastSeenAt: t.sessions.lastSeenAt,
+    signInId: t.sessions.signInId,
     membership: t.organizationMembers,
     zone: t.organizations.timezone,
     subscription: { status: t.subscriptions.status, trialEndsAt: t.subscriptions.trialEndsAt },
@@ -170,7 +185,10 @@ export async function readSession(db: Db, token: string | undefined): Promise<Vi
     ? new Set((await permissionMatrix(db, membership.organizationId))[membership.role as Role] ?? [])
     : new Set<Permission>()
 
-  return { profile, membership, permissions, timezone: row.zone ?? DEFAULT_TIMEZONE, subscription: row.subscription }
+  return {
+    profile, membership, permissions, timezone: row.zone ?? DEFAULT_TIMEZONE,
+    subscription: row.subscription, signInId: row.signInId,
+  }
 }
 
 const SEEN_EVERY_MS = 5 * 60_000
@@ -270,6 +288,8 @@ export class Forbidden extends Error {}
 export interface Viewer {
   profile: typeof t.profiles.$inferSelect
   membership: typeof t.organizationMembers.$inferSelect | null
+  /** This session's line in the owner's sign-in history. */
+  signInId?: string | null
   /** The workspace's calendar, so a stamped date matches its screen. */
   timezone: string
   /** Whether the workspace may be changed. Read with the session, on every request. */

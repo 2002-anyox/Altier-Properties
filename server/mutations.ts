@@ -856,15 +856,10 @@ export async function deleteMember(db: Db, w: Workspace, id: string) {
       'This is the last owner. A workspace cannot be left without one.')
   }
 
+  /* Their sessions here end with it. The database does that itself,
+     because this runs as the person removing them, who cannot reach
+     anybody's sessions but their own. */
   await db.delete(t.organizationMembers).where(eq(t.organizationMembers.id, id))
-  /* Whatever they were in the middle of, they are not in it any more.
-     The membership row is gone, so a session pointing at this workspace
-     already resolves to nothing; this closes it rather than leaving a
-     cookie that looks valid until it expires. */
-  await db.delete(t.sessions).where(and(
-    eq(t.sessions.profileId, existing.profileId),
-    eq(t.sessions.organizationId, w.organizationId),
-  ))
 }
 
 /** Refuses unless somebody other than `id` is still an active owner. */
@@ -991,13 +986,9 @@ async function retirePortalLogin(
   }
 
   /* The account lives on for its other work — another workspace, or a
-     Google sign-in — so this workspace withdraws the membership and ends
-     its own sessions, and leaves the account alone. */
+     Google sign-in — so this workspace withdraws the membership, which
+     ends its own sessions, and leaves the account alone. */
   await db.delete(t.organizationMembers).where(eq(t.organizationMembers.id, membership.id))
-  await db.delete(t.sessions).where(and(
-    eq(t.sessions.profileId, membership.profileId),
-    eq(t.sessions.organizationId, w.organizationId),
-  ))
 }
 
 const describe = (n: number, one: string, many = `${one}s`) =>

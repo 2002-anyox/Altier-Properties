@@ -15,9 +15,9 @@ import { randomUUID } from 'node:crypto'
 import cookieParser from 'cookie-parser'
 import cors from 'cors'
 import express, { type NextFunction, type Request, type Response } from 'express'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import { connect, type Db } from './db/client.js'
-import { clients, identities, invitations, organizationMembers, organizations, profiles, properties, subscriptions } from './db/schema.js'
+import { clients, identities, invitations, organizationMembers, organizations, profiles, properties, signIns, subscriptions } from './db/schema.js'
 import { readPortfolio } from './db/read.js'
 import { missingMigrations } from './db/applied.js'
 import { classify, explain, rootCause } from './db/fault.js'
@@ -55,7 +55,7 @@ import {
   openInvitations, permissionMatrix, resetPermissions, revokeInvitation, seatUsage,
   inviteTenant, setRolePermission, subscriptionOpen, withdrawTenantInvitation,
 } from './workspace.js'
-import { SsoError, configuredProviders } from './oidc.js'
+import { SsoError, configuredProviders, providerFor } from './oidc.js'
 
 /**
  * What the client is allowed to know about the person signed in. Never the
@@ -387,7 +387,7 @@ export function createApp(db: Db, driver: string) {
       name,
     })).organizationId
 
-    const { token, expiresAt } = await createSession(db, profileId, organizationId, req.get('user-agent'))
+    const { token, expiresAt } = await createSession(db, profileId, organizationId, 'signup', req.get('user-agent'))
     setSessionCookie(res, token, expiresAt)
     const viewer = await readViewer(profileId, organizationId)
     res.json({ member: publicMember(viewer) })
@@ -452,7 +452,7 @@ export function createApp(db: Db, driver: string) {
       },
     )
 
-    const { token, expiresAt } = await createSession(db, profileId, organizationId, req.get('user-agent'))
+    const { token, expiresAt } = await createSession(db, profileId, organizationId, 'signup', req.get('user-agent'))
     setSessionCookie(res, token, expiresAt)
     res.json({ member: publicMember(await readViewer(profileId, organizationId)) })
   }))
@@ -496,7 +496,7 @@ export function createApp(db: Db, driver: string) {
 
     await clearFailures(db, profile.id)
     const organizationId = await defaultOrganization(db, profile.id)
-    const { token, expiresAt } = await createSession(db, profile.id, organizationId, req.get('user-agent'))
+    const { token, expiresAt } = await createSession(db, profile.id, organizationId, 'password', req.get('user-agent'))
     setSessionCookie(res, token, expiresAt)
     res.json({ member: publicMember(await readViewer(profile.id, organizationId)) })
   }))
@@ -517,7 +517,7 @@ export function createApp(db: Db, driver: string) {
       throw new Forbidden('You are not a member of that workspace.')
     }
     await destroySession(db, req.cookies?.[SESSION_COOKIE] as string | undefined)
-    const { token, expiresAt } = await createSession(db, viewer.profile.id, wanted, req.get('user-agent'))
+    const { token, expiresAt } = await createSession(db, viewer.profile.id, wanted, 'switched', req.get('user-agent'))
     setSessionCookie(res, token, expiresAt)
     res.json({ member: publicMember(await readViewer(viewer.profile.id, wanted)) })
   }))
@@ -620,7 +620,7 @@ export function createApp(db: Db, driver: string) {
       claimShell,
     })
 
-    const { token: session, expiresAt } = await createSession(db, profileId, organizationId, req.get('user-agent'))
+    const { token: session, expiresAt } = await createSession(db, profileId, organizationId, 'invitation', req.get('user-agent'))
     setSessionCookie(res, session, expiresAt)
     res.json({ member: publicMember(await readViewer(profileId, organizationId)) })
   }))
@@ -750,7 +750,7 @@ export function createApp(db: Db, driver: string) {
 
       clearOauthCookie(res, crossSite)
       const organizationId = await defaultOrganization(db, profile.id)
-      const { token, expiresAt } = await createSession(db, profile.id, organizationId, req.get('user-agent'))
+      const { token, expiresAt } = await createSession(db, profile.id, organizationId, providerFor(id).id, req.get('user-agent'))
       setSessionCookie(res, token, expiresAt)
       handBackToApp(res, '/')
     } catch (error) {
@@ -823,7 +823,7 @@ export function createApp(db: Db, driver: string) {
     await setPassword(db, profile.id, next)
     await destroyAllSessions(db, profile.id)
     const organizationId = viewer.membership?.organizationId ?? null
-    const { token, expiresAt } = await createSession(db, profile.id, organizationId, req.get('user-agent'))
+    const { token, expiresAt } = await createSession(db, profile.id, organizationId, 'password_changed', req.get('user-agent'))
     setSessionCookie(res, token, expiresAt)
     res.json({ ok: true })
   }))
@@ -1174,6 +1174,50 @@ export function createApp(db: Db, driver: string) {
           : null,
         seats: await seatUsage(tx, w.organizationId),
         invitations: await openInvitations(tx, w.organizationId),
+      })
+    }))
+
+  /**
+   * Who signed in, newest first, a page at a time.
+   *
+   * An owner's alone. It says when colleagues are at their desks and what
+   * phone they carry, which managing the team does not call for. The
+   * database refuses everybody else as well.
+   */
+  const SIGN_INS_PAGE = 20
+  app.get('/api/workspace/sign-ins', requirePermission('manage:team'),
+    inWorkspace(async (tx, w, req, res) => {
+      ownerOnly(req, 'see who has signed in')
+      const before = String(req.query.before ?? '')
+      const rows = await tx.select({
+        id: signIns.id,
+        name: signIns.name,
+        email: signIns.email,
+        role: signIns.role,
+        method: signIns.method,
+        userAgent: signIns.userAgent,
+        signedInAt: signIns.signedInAt,
+        lastSeenAt: signIns.lastSeenAt,
+        expiresAt: signIns.expiresAt,
+        endedAt: signIns.endedAt,
+      }).from(signIns)
+        .where(and(
+          eq(signIns.organizationId, w.organizationId),
+          before
+            ? sql`(${signIns.signedInAt}, ${signIns.id}) < (SELECT signed_in_at, id FROM sign_ins WHERE id = ${before})`
+            : undefined,
+        ))
+        .orderBy(desc(signIns.signedInAt), desc(signIns.id))
+        .limit(SIGN_INS_PAGE + 1)
+      const mine = requireViewer(req).signInId
+      const now = Date.now()
+      res.json({
+        signIns: rows.slice(0, SIGN_INS_PAGE).map(({ expiresAt, ...row }) => ({
+          ...row,
+          open: !row.endedAt && expiresAt.getTime() > now,
+          current: row.id === mine,
+        })),
+        more: rows.length > SIGN_INS_PAGE,
       })
     }))
 

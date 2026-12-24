@@ -22,6 +22,7 @@ import { advanceFloor, emptyBookingDraft, newBooking } from '../src/lib/create.j
 import { fieldsFor, modeSummary } from '../src/lib/agreement.js'
 import { holdBlocking, holdsOf, isHolding, whyBlocked } from '../src/lib/occupancy.js'
 import { onEarth, pinOf, roundPin } from '../src/lib/geo.js'
+import { deviceName } from '../src/lib/device.js'
 import type { Hold } from '../src/lib/occupancy.js'
 import type { Bounds } from '../src/lib/numeric.js'
 
@@ -350,6 +351,21 @@ console.log('\nNo form goes back to a raw number box\n')
   check('and it does not square the value up mid-keystroke',
     !/clampNumber\(|Math\.max\(|Math\.min\(/.test(onChange), onChange.replace(/\s+/g, ' ').slice(0, 70))
   check('it commits when the field is left', component.includes('onBlur={commit}'))
+}
+
+/* ------------------------- devices, by name ------------------------ */
+const WEBKIT = 'AppleWebKit/537.36 (KHTML, like Gecko)'
+for (const [agent, want] of [
+  [`Mozilla/5.0 (Windows NT 10.0; Win64; x64) ${WEBKIT} Chrome/153.0.0.0 Safari/537.36`, 'Chrome on Windows'],
+  [`Mozilla/5.0 (Windows NT 10.0; Win64; x64) ${WEBKIT} Chrome/153.0.0.0 Safari/537.36 Edg/153.0.0.0`, 'Edge on Windows'],
+  [`Mozilla/5.0 (Linux; Android 10; K) ${WEBKIT} Chrome/152.0.0.0 Mobile Safari/537.36`, 'Chrome on Android phone'],
+  [`Mozilla/5.0 (Linux; Android 10; K) ${WEBKIT} SamsungBrowser/28.0 Chrome/130.0.0.0 Safari/537.36`, 'Samsung Internet on Android tablet'],
+  ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1', 'Safari on iPhone'],
+  ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:140.0) Gecko/20100101 Firefox/140.0', 'Firefox on Mac'],
+  ['node', 'Unknown device'],
+  [null, 'Unknown device'],
+] as Array<[string | null, string]>) {
+  check(`a device reads as "${want}"`, deviceName(agent) === want, deviceName(agent) === want ? '' : deviceName(agent))
 }
 
 console.log(failures === 0

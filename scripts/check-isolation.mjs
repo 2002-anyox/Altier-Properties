@@ -363,6 +363,54 @@ if (staff) {
 }
 
 /* ------------------------------------------------------------------ *
+ * The sign-in history belongs to a workspace's owner
+ *
+ * It says when people work and what they carry, so a colleague may not
+ * read it, another workspace may not, and nobody at all may edit it.
+ * ------------------------------------------------------------------ */
+async function signInHistory() {
+  const people = (await client.query(`
+    SELECT DISTINCT ON (m.organization_id = 'org-rival', m.role)
+           m.role, m.profile_id AS p, m.organization_id AS o, pr.name, pr.email
+    FROM organization_members m JOIN profiles pr ON pr.id = m.profile_id`)).rows
+  for (const [i, who] of people.entries()) {
+    await client.query(
+      `INSERT INTO sign_ins (id, organization_id, profile_id, name, email, role, expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, now() + interval '1 day')`,
+      [`si-check-${i}`, who.o, who.p, who.name, who.email, who.role])
+  }
+  try {
+    for (const who of people) {
+      const mine = await one(`SELECT count(*)::int AS n FROM sign_ins WHERE organization_id = '${who.o}'`)
+      const { sign_ins: got } = await asTables(who.p, who.o, ['sign_ins'])
+      const want = who.role === 'owner' ? mine.n : 0
+      check(`${who.o === 'org-rival' ? "the rival's" : 'a workspace'} ${who.role} sees ${want ? 'only its own' : 'no'} sign-ins`,
+        got === want, `${got} of ${mine.n}`)
+    }
+    const owner = people.find((x) => x.role === 'owner' && x.o !== 'org-rival')
+    for (const [label, sql] of [
+      ['not even an owner can add a sign-in', `INSERT INTO sign_ins (id, organization_id, name, email, role, expires_at)
+        VALUES ('si-forged', '${owner.o}', 'x', 'x', 'owner', now())`],
+      ['nor change one', `UPDATE sign_ins SET name = 'x'`],
+      ['nor remove one', `DELETE FROM sign_ins`],
+    ]) {
+      let refused = false
+      await client.query('BEGIN')
+      try {
+        await client.query(`SELECT set_config('altier.profile_id', $1, true), set_config('altier.organization_id', $2, true)`, [owner.p, owner.o])
+        await client.query('SET LOCAL ROLE altier_app')
+        await client.query(sql)
+      } catch (error) { refused = error.code === '42501' }
+      await client.query('ROLLBACK')
+      check(label, refused)
+    }
+  } finally {
+    await client.query(`DELETE FROM sign_ins WHERE id LIKE 'si-check-%'`)
+  }
+}
+await signInHistory()
+
+/* ------------------------------------------------------------------ *
  * Two workspaces may hold the same reference number
  *
  * Every generator in the app counts up from a fixed floor — ALT-P-001,

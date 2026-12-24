@@ -9,6 +9,7 @@ import {
 } from '../components/ui'
 import { MemberFormModal } from '../components/forms/MemberFormModal.js'
 import { InviteModal } from '../components/forms/InviteModal.js'
+import { SignInHistory } from '../components/SignInHistory.js'
 import { ConfirmDelete } from '../components/forms/ConfirmDelete.js'
 import { useStore } from '../lib/store.js'
 import { can, roleLabel } from '../lib/rbac.js'
@@ -222,6 +223,8 @@ export default function Team() {
           )}
         </Card>
       )}
+
+      {state.role === 'owner' && <SignInHistory />}
 
       {full && mayManage && (
         <Card className="card-pad mt-5 border-gold/30 bg-gold-soft/40">
