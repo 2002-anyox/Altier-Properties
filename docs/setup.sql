@@ -2113,6 +2113,54 @@ ALTER POLICY sessions_isolation ON sessions USING (((SELECT altier_is_super_admi
 ALTER POLICY subscriptions_isolation ON subscriptions USING (((SELECT altier_is_super_admin()) OR ((organization_id = (SELECT altier_org())) AND (NOT (SELECT altier_is_tenant())))));
 
 -- ---------------------------------------------------------------
+-- migration: 0022_close_public_api
+-- ---------------------------------------------------------------
+-- Closes the side door a hosted Postgres opens by itself.
+--
+-- Supabase publishes the public schema over the web and grants everything
+-- in it to two roles, `anon` and `authenticated`. The app never uses that.
+-- Every business table is behind row-level security and answers those roles
+-- with nothing, but two things were not covered: `oauth_states`, which had
+-- no row-level security, and the altier_* functions, which run with the
+-- owner's rights. Revoking from PUBLIC, as earlier migrations did, does not
+-- remove a grant made to a role by name.
+--
+-- Row-level security is on and not forced, as for signup_attempts: only the
+-- owning role touches this table, before anybody has signed in.
+
+ALTER TABLE "oauth_states" ENABLE ROW LEVEL SECURITY;
+DO $$
+DECLARE
+  outsider text;
+  fn record;
+BEGIN
+  FOR fn IN
+    SELECT p.oid::regprocedure AS signature, p.prorettype = 'trigger'::regtype AS is_trigger
+    FROM pg_proc p
+    WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'altier\_%'
+  LOOP
+    -- The app's own role had some of these only through PUBLIC, so it is
+    -- given them by name first. A trigger needs no grant to fire.
+    IF NOT fn.is_trigger THEN
+      EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO altier_app', fn.signature);
+    END IF;
+    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', fn.signature);
+  END LOOP;
+
+  -- Neither role exists on a Postgres that is not Supabase's.
+  FOR outsider IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated') LOOP
+    EXECUTE format('REVOKE ALL ON TABLE oauth_states FROM %I', outsider);
+    FOR fn IN
+      SELECT p.oid::regprocedure AS signature
+      FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'altier\_%'
+    LOOP
+      EXECUTE format('REVOKE ALL ON FUNCTION %s FROM %I', fn.signature, outsider);
+    END LOOP;
+  END LOOP;
+END $$;
+
+-- ---------------------------------------------------------------
 -- Record the migrations as applied, so `npm run db:migrate`
 -- against this database does nothing rather than failing.
 -- ---------------------------------------------------------------
@@ -2144,6 +2192,7 @@ INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('f5bb49a
 INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('c7c41af3e2966b897ef4906e0cb1b5ef2150cec3096a1c543ae44719f2d1b69b', 1788419400000);
 INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('a089b3c79d4e50daa43933f8b74e34a43bfacef2e39d5a79c10eda875e055642', 1788505800000);
 INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('77d3edb189bf4a7e5ca0f74089b0d21edd3b785009060a47943e43bebd65794e', 1788505900000);
+INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('04ef0f57337f2cb1e6c337fb1be78731fe1cc2f40ae122b817562495a5b25dd9', 1788506000000);
 
 -- Done. Set DATABASE_URL on the host to this database's pooled
 -- connection string, redeploy, and check /api/health. Then open the app

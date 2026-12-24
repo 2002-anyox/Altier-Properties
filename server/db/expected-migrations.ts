@@ -24,4 +24,5 @@ export const EXPECTED_MIGRATIONS: ReadonlyArray<{ tag: string; hash: string }> =
   { tag: '0019_ledger_documents_expenses', hash: 'c7c41af3e2966b897ef4906e0cb1b5ef2150cec3096a1c543ae44719f2d1b69b' },
   { tag: '0020_tenant_invitations', hash: 'a089b3c79d4e50daa43933f8b74e34a43bfacef2e39d5a79c10eda875e055642' },
   { tag: '0021_ask_once', hash: '77d3edb189bf4a7e5ca0f74089b0d21edd3b785009060a47943e43bebd65794e' },
+  { tag: '0022_close_public_api', hash: '04ef0f57337f2cb1e6c337fb1be78731fe1cc2f40ae122b817562495a5b25dd9' },
 ]
