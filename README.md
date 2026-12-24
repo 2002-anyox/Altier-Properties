@@ -215,6 +215,7 @@ shows what the next plan gives rather than an error.
 | Sessions | opaque 32-byte token in an httpOnly, SameSite=Lax cookie; 14 days |
 | Storage | only the SHA-256 of the token is stored, so the table is not a key ring |
 | Revocation | removing somebody from a workspace ends their sessions in it immediately; the policies stop answering them the moment the membership row goes |
+| Sign-in history | every sign-in is kept in `sign_ins` after its session has gone, with the time, device and how they came in; an owner reads their own workspace's on Team & access, and no signed-in role can write or alter one |
 | Throttling | 8 failed attempts locks an account for 15 minutes, recorded on the row so it survives across serverless instances |
 | Enumeration | an unknown email and a wrong password give the same message, and take the same time |
 

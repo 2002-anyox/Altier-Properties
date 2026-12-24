@@ -1484,6 +1484,50 @@ try {
   ok(mgrLoose.status === 400,
      `one linked to nothing is refused rather than saved out of sight (got ${mgrLoose.status})`)
 
+  /* ------------------------- who has signed in ----------------------- *
+   * The history is an owner's, it outlives the sessions it describes, and
+   * removing somebody really does end theirs.
+   * ------------------------------------------------------------------- */
+  {
+    const mgrLooks = await get('/workspace/sign-ins')
+    ok(mgrLooks.status === 403, `a manager cannot read the sign-in history (got ${mgrLooks.status})`)
+    await get('/auth/logout', { method: 'POST' })
+    cookie = ownerCookie
+    const history = async (before) =>
+      (await get(`/workspace/sign-ins${before ? `?before=${before}` : ''}`)).json()
+    const seenBy = await history()
+    const mgrEntry = seenBy.signIns?.find((e) => e.email === manager.email)
+    ok(mgrEntry?.method === 'password' && mgrEntry.role === 'manager',
+       `an owner sees the manager signed in with a password (${mgrEntry?.method}, ${mgrEntry?.role})`)
+    ok(mgrEntry?.open === false && Boolean(mgrEntry.endedAt), 'and that they have since signed out')
+    const newest = seenBy.signIns.map((e) => e.signedInAt)
+    ok(newest.length > 1 && newest.every((at, i) => i === 0 || at <= newest[i - 1]), 'the newest come first')
+    ok(!/token|hash|password_/i.test(JSON.stringify(seenBy.signIns)), 'and nothing in it could be used to sign in')
+    const pages = [...seenBy.signIns]
+    for (let page = seenBy; page.more && pages.length < 500;) {
+      page = await history(pages[pages.length - 1].id)
+      pages.push(...page.signIns)
+    }
+    ok(new Set(pages.map((e) => e.id)).size === pages.length, `older pages repeat nothing (${pages.length} in all)`)
+    ok(pages.filter((e) => e.current).length === 1, 'exactly one is the device asking')
+
+    /* The same person signs back in, and is removed while signed in. */
+    cookie = ''
+    await get('/auth/login', jsonInit({ email: manager.email, password: 'manager-smoke-password' }))
+    const leaverCookie = cookie
+    cookie = ownerCookie
+    const stillHere = (await history()).signIns.find((e) => e.email === manager.email)
+    ok(stillHere?.open === true, 'somebody who has not signed out shows as signed in')
+    const gone = await get(`/team/${manager.id}`, { method: 'DELETE' })
+    ok(gone.status === 200, `removing them succeeds (got ${gone.status})`)
+    const after = (await history()).signIns.find((e) => e.email === manager.email)
+    ok(after?.name === manager.name && after.open === false && Boolean(after.endedAt),
+       'their sign-in stays on record, and is over')
+    cookie = leaverCookie
+    const lingering = await get('/auth/me').then((r) => r.json())
+    ok(!lingering.member, 'and the browser they left open is signed out')
+  }
+
   cookie = ownerCookie
   const loggedOut = await get('/auth/logout', { method: 'POST' })
   ok(loggedOut.status === 200, 'sign out succeeds')

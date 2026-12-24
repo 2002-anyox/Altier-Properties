@@ -307,6 +307,23 @@ export interface OpenInvitation {
   createdAt: string
 }
 
+/** One sign-in, as an owner sees it. */
+export interface SignIn {
+  id: string
+  name: string
+  email: string
+  role: Role
+  method: string | null
+  userAgent: string | null
+  signedInAt: string
+  lastSeenAt: string
+  endedAt: string | null
+  /** Still usable: neither signed out nor run out. */
+  open: boolean
+  /** The one asking. */
+  current: boolean
+}
+
 export interface WorkspaceView {
   organization: { id: string; name: string; slug: string } | null
   seats: SeatUsage
@@ -357,6 +374,11 @@ export const workspace = {
   revoke: (id: string) =>
     send(`/workspace/invitations/${id}`, { method: 'DELETE' }) as Promise<{
       seats: SeatUsage; invitations: OpenInvitation[]
+    }>,
+  /** Newest first. `before` is the last one already held. */
+  signIns: (before?: string) =>
+    send(`/workspace/sign-ins${before ? `?before=${encodeURIComponent(before)}` : ''}`) as Promise<{
+      signIns: SignIn[]; more: boolean
     }>,
   switchTo: (organizationId: string) =>
     send('/auth/workspace', {

@@ -38,6 +38,12 @@ export const mediumDate = (d: string) =>
 export const longDate = (d: string) =>
   new Date(d + 'T00:00:00').toLocaleDateString(presentation.locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
 
+/** A moment rather than a day, on the reader's own clock. */
+export const dateTime = (at: string) =>
+  new Date(at).toLocaleString(presentation.locale, {
+    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  })
+
 export const monthLabel = (d: Date) => d.toLocaleDateString(presentation.locale, { month: 'short' })
 
 /** "in 4 days" / "today" / "12 days ago" — the phrasing the whole product uses for due dates. */

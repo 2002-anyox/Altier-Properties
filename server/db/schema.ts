@@ -285,6 +285,34 @@ export const invitationProperties = pgTable('invitation_properties', {
 }, (t) => [primaryKey({ columns: [t.invitationId, t.propertyId] })])
 
 /**
+ * One row per sign-in, kept after the session it belongs to has gone.
+ *
+ * Who and what role are copied in, so the record still reads properly
+ * once somebody has been removed. The database keeps lastSeenAt and
+ * endedAt in step with the session; see 0023_sign_in_history.sql.
+ */
+export const signIns = pgTable('sign_ins', {
+  id: text('id').primaryKey(),
+  organizationId: text('organization_id').notNull()
+    .references(() => organizations.id, { onDelete: 'cascade' }),
+  profileId: text('profile_id').references(() => profiles.id, { onDelete: 'set null' }),
+  name: text('name').notNull(),
+  email: text('email').notNull(),
+  role: roleEnum('role').notNull(),
+  /* Null only for sign-ins from before this was recorded. */
+  method: text('method'),
+  userAgent: text('user_agent'),
+  signedInAt: timestamp('signed_in_at', { withTimezone: true }).notNull().defaultNow(),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  /* Signed out, by whatever route. Left null when it simply ran out. */
+  endedAt: timestamp('ended_at', { withTimezone: true }),
+}, (t) => [
+  index('sign_ins_recent_idx').on(t.organizationId, t.signedInAt, t.id),
+  index('sign_ins_profile_idx').on(t.profileId),
+])
+
+/**
  * Sessions.
  *
  * The row holds the SHA-256 of the token, never the token itself, so a
@@ -303,7 +331,9 @@ export const sessions = pgTable('sessions', {
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   userAgent: text('user_agent'),
+  signInId: text('sign_in_id').references(() => signIns.id, { onDelete: 'set null' }),
 }, (t) => [
+  index('sessions_sign_in_idx').on(t.signInId),
   index('sessions_profile_idx').on(t.profileId),
   index('sessions_expiry_idx').on(t.expiresAt),
 ])

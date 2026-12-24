@@ -162,6 +162,13 @@
       "when": 1788506000000,
       "tag": "0022_close_public_api",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1788506100000,
+      "tag": "0023_sign_in_history",
+      "breakpoints": true
     }
   ]
 }
