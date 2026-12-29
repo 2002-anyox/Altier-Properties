@@ -169,6 +169,13 @@
       "when": 1788506100000,
       "tag": "0023_sign_in_history",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1788506200000,
+      "tag": "0024_linter_warnings",
+      "breakpoints": true
     }
   ]
 }

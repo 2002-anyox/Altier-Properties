@@ -26,4 +26,5 @@ export const EXPECTED_MIGRATIONS: ReadonlyArray<{ tag: string; hash: string }> =
   { tag: '0021_ask_once', hash: '77d3edb189bf4a7e5ca0f74089b0d21edd3b785009060a47943e43bebd65794e' },
   { tag: '0022_close_public_api', hash: '04ef0f57337f2cb1e6c337fb1be78731fe1cc2f40ae122b817562495a5b25dd9' },
   { tag: '0023_sign_in_history', hash: 'a3549b9d3924ffc6ea760202d9383f133c358807d03a5716dc4331023c4d6fad' },
+  { tag: '0024_linter_warnings', hash: 'ce486da2f811aacdc2959fddc4237729830ae54f0a22f3f9967c39fc30fb94ed' },
 ]

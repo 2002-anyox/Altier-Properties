@@ -14,6 +14,11 @@
  * roles must not be able to run any of the app's functions, and no table
  * may be without row-level security.
  *
+ * And what Supabase's own linter warns about stays fixed: no function
+ * without a search_path of its own, no extension in the public schema, no
+ * two policies answering for the same role and action, and the only tables
+ * without a policy are the two the server alone touches before sign-in.
+ *
  *   npm run check:setup
  * ------------------------------------------------------------------ */
 
@@ -61,6 +66,28 @@ try {
       AND p.prorettype <> 'trigger'::regtype
       AND NOT has_function_privilege('altier_app', p.oid, 'EXECUTE')`, [outsiders])
   if (open.length) throw new Error(`the public web roles are not shut out:\n    ${open.map((r) => r.what).join('\n    ')}`)
+
+  const { rows: flagged } = await db.query(`
+    SELECT p.oid::regprocedure || ' has no search_path of its own' AS what
+    FROM pg_proc p
+    WHERE p.pronamespace = 'public'::regnamespace
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+      AND NOT coalesce(array_to_string(p.proconfig, ',') LIKE '%search_path=%', false)
+    UNION ALL
+    SELECT 'extension ' || extname || ' is in the public schema'
+    FROM pg_extension WHERE extnamespace = 'public'::regnamespace
+    UNION ALL
+    SELECT tablename || ' has ' || count(*) || ' policies for ' || role || ' to ' || action
+    FROM pg_policies, unnest(roles) AS role, unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS action
+    WHERE schemaname = 'public' AND permissive = 'PERMISSIVE' AND cmd IN ('ALL', action)
+    GROUP BY tablename, role, action HAVING count(*) > 1
+    UNION ALL
+    SELECT c.relname || ' has no policy, so the app cannot reach it'
+    FROM pg_class c
+    WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+      AND c.relname NOT IN ('oauth_states', 'signup_attempts')
+      AND NOT EXISTS (SELECT 1 FROM pg_policy WHERE polrelid = c.oid)`)
+  if (flagged.length) throw new Error(`Supabase would warn about this:\n    ${flagged.map((r) => r.what).join('\n    ')}`)
 
   console.log(`SETUP SQL CLEAN — ${written} migrations on an empty database, nothing left to upgrade, and nothing open to the public web roles`)
 } catch (error) {
